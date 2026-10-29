@@ -218,7 +218,8 @@ Pushing to `main` runs tests, builds `ghcr.io/8exgh/email-preview-backend`
 and `ghcr.io/8exgh/email-preview-processor`, and dispatches the immutable
 image digests to `8exgh/devops`, whose `deploy-email-preview.yml` runs on
 Server16 (loopback port 3121, data in `/opt/email-preview/data`, secrets
-generated on the server in `/opt/email-preview/app.env`). The public hostname
+generated on the first deploy into `/opt/email-preview/data/app.env`; the
+processor uses host networking to reach the backend on that port). The public hostname
 is routed through the Server16 Cloudflare tunnel by
 `configure-email-preview-cloudflare.yml`. See `devops/Server16/email-preview/deploy.txt`.
 
