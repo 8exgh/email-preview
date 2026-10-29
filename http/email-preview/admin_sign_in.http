@@ -1,0 +1,37 @@
+### Step 1: request a sign-in code (emailed; logged in dev when SMTP is unset)
+POST {{host}}/api/auth/request-code
+Content-Type: application/json
+
+{
+  "email": "sean@besavvier.com"
+}
+
+### Step 2: exchange the code for an admin token -> put it in {{adminToken}}
+POST {{host}}/api/auth/verify-code
+Content-Type: application/json
+
+{
+  "email": "sean@besavvier.com",
+  "code": "123456"
+}
+
+### Create an API key (the plaintext is returned once) -> put it in {{apiKey}}
+POST {{host}}/api/admin/api-keys
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "description": "Studio Email staging renderer"
+}
+
+### List API keys
+GET {{host}}/api/admin/api-keys
+Authorization: Bearer {{adminToken}}
+
+### Revoke an API key
+POST {{host}}/api/admin/api-keys/00000000-0000-4000-8000-000000000000/revoke
+Authorization: Bearer {{adminToken}}
+
+### Every submission across all keys
+GET {{host}}/api/admin/emails
+Authorization: Bearer {{adminToken}}

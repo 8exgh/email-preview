@@ -1,0 +1,32 @@
+### Submit an email: a zip with one .html file plus the images it references.
+### The client mints the emailId (UUID); it must be new to the system.
+POST {{host}}/api/commands/submit-email
+X-API-Key: {{apiKey}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="emailId"
+
+00000000-0000-4000-8000-000000000001
+--WebAppBoundary
+Content-Disposition: form-data; name="zip"; filename="campaign.zip"
+Content-Type: application/zip
+
+< ../../samples/sample-email.zip
+--WebAppBoundary--
+
+### Status: each device goes submitted -> processing -> ready (with downloadUrl)
+GET {{host}}/api/queries/email-preview-status?emailId=00000000-0000-4000-8000-000000000001
+X-API-Key: {{apiKey}}
+
+### Download the iPhone preview (PNG)
+GET {{host}}/api/previews/00000000-0000-4000-8000-000000000001/iphone
+X-API-Key: {{apiKey}}
+
+### Download the Android preview (PNG)
+GET {{host}}/api/previews/00000000-0000-4000-8000-000000000001/android
+X-API-Key: {{apiKey}}
+
+### Everything this key has submitted
+GET {{host}}/api/queries/emails
+X-API-Key: {{apiKey}}

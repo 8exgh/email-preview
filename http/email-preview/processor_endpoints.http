@@ -1,0 +1,30 @@
+### The background processor's view (X-API-Key is BACKGROUND_PROCESSOR_API_KEY)
+
+### Todo list: one task per (email, device) awaiting a render
+GET {{host}}/api/queries/previews-to-render
+X-API-Key: {{processorKey}}
+
+### The submitted zip (X-Html-Entry header names the html file inside)
+GET {{host}}/api/queries/email-source?emailId=00000000-0000-4000-8000-000000000001
+X-API-Key: {{processorKey}}
+
+### Claim a device render (-> processing)
+POST {{host}}/api/commands/begin-preview-render
+Content-Type: application/json
+X-API-Key: {{processorKey}}
+
+{
+  "emailId": "00000000-0000-4000-8000-000000000001",
+  "device": "iphone"
+}
+
+### Report a failure (-> submitted again, or failed after the 5th attempt)
+POST {{host}}/api/commands/record-preview-render-failed
+Content-Type: application/json
+X-API-Key: {{processorKey}}
+
+{
+  "emailId": "00000000-0000-4000-8000-000000000001",
+  "device": "iphone",
+  "errorMessage": "Timed out loading the page"
+}

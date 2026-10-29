@@ -1,0 +1,118 @@
+# Test -> build both images -> push to ghcr.io -> ask the devops repo to deploy.
+# The dispatch carries immutable image digests plus the commit they were built
+# from; devops/.github/workflows/deploy-email-preview.yml listens for
+# repository_dispatch type "email-preview-deploy" and runs on Server16.
+# The only secret this repo needs is DEPLOY_TOKEN (a PAT that can dispatch to
+# 8exgh/devops), provisioned by that deploy workflow's configure_repository job.
+name: Build and Deploy
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: email-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/email-preview-backend
+  PROCESSOR_IMAGE: ghcr.io/${{ github.repository_owner }}/email-preview-processor
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Backend typecheck and domain tests
+        working-directory: nextjs-app
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Processor typecheck and unit tests
+        working-directory: background-processor
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Processor render tests (real Chromium + WebKit)
+        working-directory: background-processor
+        run: |
+          npx playwright install --with-deps chromium webkit
+          RENDER_TESTS=1 npx vitest run tests/render-email.test.ts
+      - name: Secrets never committed
+        run: |
+          if grep -rIE "(AKIA[0-9A-Z]{16}|-----BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|ep_[0-9a-f]{40})" --exclude-dir=node_modules --exclude-dir=.git . ; then
+            echo "Secret pattern found"; exit 1; fi
+
+  images:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend: ${{ env.BACKEND_IMAGE }}@${{ steps.backend.outputs.digest }}
+      processor: ${{ env.PROCESSOR_IMAGE }}@${{ steps.processor.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record build time
+        id: buildinfo
+        run: echo "time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: backend
+        with:
+          context: ./nextjs-app
+          file: ./nextjs-app/Dockerfile
+          push: true
+          tags: ${{ env.BACKEND_IMAGE }}:${{ github.sha }},${{ env.BACKEND_IMAGE }}:latest
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.buildinfo.outputs.time }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - uses: docker/build-push-action@v6
+        id: processor
+        with:
+          context: ./background-processor
+          file: ./background-processor/Dockerfile
+          push: true
+          tags: ${{ env.PROCESSOR_IMAGE }}:${{ github.sha }},${{ env.PROCESSOR_IMAGE }}:latest
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.buildinfo.outputs.time }}
+          cache-from: type=gha,scope=processor
+          cache-to: type=gha,mode=max,scope=processor
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch immutable images to devops
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          BACKEND_IMAGE_REF: ${{ needs.images.outputs.backend }}
+          PROCESSOR_IMAGE_REF: ${{ needs.images.outputs.processor }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          jq -n --arg backend "$BACKEND_IMAGE_REF" --arg processor "$PROCESSOR_IMAGE_REF" --arg commit "$SOURCE_COMMIT" \
+            '{event_type:"email-preview-deploy",client_payload:{backend_image:$backend,processor_image:$processor,commit:$commit}}' \
+            | gh api repos/${{ github.repository_owner }}/devops/dispatches --method POST --input -
