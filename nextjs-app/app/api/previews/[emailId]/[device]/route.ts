@@ -24,6 +24,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ ema
     }
 
     const preview = state.previews[device];
+    if (!preview) return NextResponse.json({ error: `Preview for ${device} was not requested` }, { status: 404 });
     if (preview.status !== 'ready') {
       return NextResponse.json(
         { error: `Preview for ${device} is ${preview.status}`, status: preview.status },

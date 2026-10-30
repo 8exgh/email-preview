@@ -21,7 +21,8 @@ export interface EmailPreviewStatus {
   fileName: string;
   htmlEntry: string;
   submittedAt: number;
-  previews: Record<Device, PreviewLink>;
+  devices: Device[];
+  previews: Partial<Record<Device, PreviewLink>>;
 }
 
 export interface ListedEmail {
@@ -30,7 +31,8 @@ export interface ListedEmail {
   status: EmailStatus;
   fileName: string;
   submittedAt: number;
-  previews: Record<Device, { status: PreviewStatus; attempts: number }>;
+  devices: Device[];
+  previews: Partial<Record<Device, { status: PreviewStatus; attempts: number }>>;
 }
 
 // Todo-list read model for the background processor

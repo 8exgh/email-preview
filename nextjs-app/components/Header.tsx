@@ -23,6 +23,7 @@ export function Header({ email }: { email?: string }) {
         <nav className="flex items-center gap-4 text-sm">
           <Link href="/admin" className="text-gray-700 hover:text-gray-900">API keys</Link>
           <Link href="/admin/emails" className="text-gray-700 hover:text-gray-900">Submissions</Link>
+          <Link href="/admin/gmail" className="text-gray-700 hover:text-gray-900">Gmail</Link>
           {email && <span className="text-gray-400 hidden sm:inline">{email}</span>}
           <button onClick={logout} className="text-gray-600 hover:text-gray-900">Sign out</button>
         </nav>

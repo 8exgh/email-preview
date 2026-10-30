@@ -3,9 +3,13 @@
 //
 // iPhone renders in WebKit because Apple Mail on iOS is a WebKit view;
 // Android renders in Chromium because Gmail/Samsung Email are Blink views.
-export type Device = 'iphone' | 'android';
+export type Device = 'iphone' | 'android' | 'gmail';
 
 export type Engine = 'webkit' | 'chromium';
+
+// gmail is not an emulated device: see ../gmail/gmail-preview.ts. It renders
+// in a desktop Chromium window at this size.
+export const GMAIL_VIEWPORT = { width: 1280, height: 900, deviceScaleFactor: 2 };
 
 export interface DeviceProfile {
   device: Device;
@@ -18,7 +22,7 @@ export interface DeviceProfile {
   hasTouch: boolean;
 }
 
-export const DEVICE_PROFILES: Record<Device, DeviceProfile> = {
+export const DEVICE_PROFILES: Record<Exclude<Device, 'gmail'>, DeviceProfile> = {
   iphone: {
     device: 'iphone',
     label: 'iPhone 15 Pro',
@@ -44,5 +48,5 @@ export const DEVICE_PROFILES: Record<Device, DeviceProfile> = {
 };
 
 export function isDevice(value: unknown): value is Device {
-  return value === 'iphone' || value === 'android';
+  return value === 'iphone' || value === 'android' || value === 'gmail';
 }

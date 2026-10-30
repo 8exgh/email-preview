@@ -1,6 +1,7 @@
 import {
   Device,
-  DEVICES,
+  DEFAULT_DEVICES,
+  isDevice,
   EmailState,
   EmailStatus,
   Event,
@@ -22,13 +23,7 @@ function emptyPreview(): PreviewState {
 }
 
 export function initialState(): EmailState {
-  return {
-    status: 'not-submitted',
-    previews: {
-      iphone: emptyPreview(),
-      android: emptyPreview()
-    }
-  };
+  return { status: 'not-submitted', devices: [], previews: {} };
 }
 
 // Pure fold over the aggregate's events. Per-device status:
@@ -44,6 +39,9 @@ export function replayEvents(events: Event[]): EmailState {
     switch (event.event_type) {
       case 'EmailSubmitted': {
         const d = data as EmailSubmittedData;
+        const devices = (d.devices && d.devices.length > 0 ? d.devices : [...DEFAULT_DEVICES]).filter(isDevice);
+        const previews: Partial<Record<Device, PreviewState>> = {};
+        for (const device of devices) previews[device] = emptyPreview();
         state = {
           ...state,
           status: 'submitted',
@@ -52,7 +50,9 @@ export function replayEvents(events: Event[]): EmailState {
           htmlEntry: d.htmlEntry,
           entryCount: d.entryCount,
           zipSize: d.zipSize,
-          submittedAt: event.timestamp
+          submittedAt: event.timestamp,
+          devices,
+          previews
         };
         break;
       }
@@ -107,9 +107,13 @@ export function replayEvents(events: Event[]): EmailState {
 }
 
 function withPreview(state: EmailState, device: Device, update: (p: PreviewState) => PreviewState): EmailState {
+  // Events for a device that was not requested are ignored rather than
+  // inventing a preview the client never asked for.
+  const current = state.previews[device];
+  if (!current) return state;
   return {
     ...state,
-    previews: { ...state.previews, [device]: update(state.previews[device]) }
+    previews: { ...state.previews, [device]: update(current) }
   };
 }
 
@@ -117,7 +121,7 @@ function withPreview(state: EmailState, device: Device, update: (p: PreviewState
 // device has exhausted its attempts, processing once any work has started,
 // submitted until then.
 export function overallStatus(state: EmailState): EmailStatus {
-  const statuses = DEVICES.map(d => state.previews[d].status);
+  const statuses = state.devices.map(d => state.previews[d]!.status);
   if (statuses.some(s => s === 'failed')) return 'failed';
   if (statuses.every(s => s === 'ready')) return 'ready';
   if (statuses.some(s => s === 'processing' || s === 'ready')) return 'processing';

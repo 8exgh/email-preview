@@ -13,12 +13,21 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const FieldsSchema = z.object({
-  emailId: z.string().uuid('emailId must be a UUID')
+  emailId: z.string().uuid('emailId must be a UUID'),
+  // "iphone,android,gmail" or repeated devices fields; default iphone + android
+  devices: z.array(z.enum(['iphone', 'android', 'gmail'], { message: 'devices may contain iphone, android, gmail' })).min(1).optional()
 });
+
+function devicesFromForm(form: FormData): string[] | undefined {
+  const raw = form.getAll('devices').flatMap(v => (typeof v === 'string' ? v.split(',') : []))
+    .map(v => v.trim().toLowerCase()).filter(Boolean);
+  return raw.length > 0 ? raw : undefined;
+}
 
 // API client: multipart/form-data with
 //   emailId - a UUID the client minted; must be new to the system
 //   zip     - the email's HTML file plus any images it references
+//   devices - optional, e.g. "iphone,android,gmail" (default iphone,android)
 // Replies with the same document the status query returns, so a client can
 // store the download links' shape straight away.
 export async function POST(request: NextRequest) {
@@ -40,11 +49,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Expected multipart/form-data with fields emailId and zip' }, { status: 400 });
     }
 
-    const validation = FieldsSchema.safeParse({ emailId: form.get('emailId') });
+    const validation = FieldsSchema.safeParse({ emailId: form.get('emailId'), devices: devicesFromForm(form) });
     if (!validation.success) {
       return NextResponse.json({ error: validation.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
     }
-    const { emailId } = validation.data;
+    const { emailId, devices } = validation.data;
 
     const upload = form.get('zip') ?? form.get('file');
     if (!(upload instanceof File)) {
@@ -56,10 +65,11 @@ export async function POST(request: NextRequest) {
       emailId,
       apiKeyId,
       fileName: upload.name || 'email.zip',
-      zip
+      zip,
+      devices
     });
 
-    log.info(`Email ${emailId} submitted by key ${apiKeyId} (${submitted.htmlEntry}, ${submitted.entryCount} files, ${zip.length} bytes)`);
+    log.info(`Email ${emailId} submitted by key ${apiKeyId} for ${submitted.devices.join('+')} (${submitted.htmlEntry}, ${submitted.entryCount} files, ${zip.length} bytes)`);
 
     const status = getEmailPreviewStatus(emailId, publicBaseUrl(request));
     return NextResponse.json(status, { status: 201 });

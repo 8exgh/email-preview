@@ -1,10 +1,15 @@
-// The two render targets. Each submitted email gets one preview per device,
-// and each preview moves independently through submitted -> processing -> ready.
-export type Device = 'iphone' | 'android';
-export const DEVICES: readonly Device[] = ['iphone', 'android'] as const;
+// The render targets. Each submitted email gets one preview per requested
+// device, and each preview moves independently through submitted ->
+// processing -> ready. iphone and android are emulated browsers; gmail sends
+// the email through a real Gmail account and screenshots Gmail's rendering.
+export type Device = 'iphone' | 'android' | 'gmail';
+export const DEVICES: readonly Device[] = ['iphone', 'android', 'gmail'] as const;
+// What a submission gets when it does not say: gmail is opt-in because it
+// needs a configured Gmail account and sends real mail.
+export const DEFAULT_DEVICES: readonly Device[] = ['iphone', 'android'] as const;
 
 export function isDevice(value: unknown): value is Device {
-  return value === 'iphone' || value === 'android';
+  return value === 'iphone' || value === 'android' || value === 'gmail';
 }
 
 export type EventType =
@@ -85,5 +90,6 @@ export interface EmailState {
   entryCount?: number;
   zipSize?: number;
   submittedAt?: number;
-  previews: Record<Device, PreviewState>;
+  devices: Device[];                          // requested at submission
+  previews: Partial<Record<Device, PreviewState>>; // one entry per requested device
 }

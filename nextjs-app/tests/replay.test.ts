@@ -16,16 +16,16 @@ describe('replayEvents', () => {
   it('starts both devices as submitted', () => {
     const state = replayEvents([submitted]);
     expect(state.status).toBe('submitted');
-    expect(state.previews.iphone.status).toBe('submitted');
-    expect(state.previews.android.status).toBe('submitted');
+    expect(state.previews.iphone!.status).toBe('submitted');
+    expect(state.previews.android!.status).toBe('submitted');
     expect(state.submittedAt).toBe(1001);
   });
 
   it('moves one device to processing without touching the other', () => {
     const state = replayEvents([submitted, ev('PreviewRenderStarted', { device: 'iphone', attemptNumber: 1 }, 2)]);
     expect(state.status).toBe('processing');
-    expect(state.previews.iphone.status).toBe('processing');
-    expect(state.previews.android.status).toBe('submitted');
+    expect(state.previews.iphone!.status).toBe('processing');
+    expect(state.previews.android!.status).toBe('submitted');
   });
 
   it('is ready only when every device is ready', () => {
@@ -35,7 +35,7 @@ describe('replayEvents', () => {
       ev('PreviewRendered', { device: 'iphone', width: 393, height: 900, contentType: 'image/png', byteSize: 5, engine: 'webkit', renderedAt: 5 }, 3)
     ]);
     expect(partial.status).toBe('processing');
-    expect(partial.previews.iphone.status).toBe('ready');
+    expect(partial.previews.iphone!.status).toBe('ready');
 
     const all = replayEvents([
       submitted,
@@ -55,14 +55,14 @@ describe('replayEvents', () => {
       events.push(ev('PreviewRenderFailed', { device: 'android', errorMessage: 'boom', attemptNumber: attempt }, ++version));
       const state = replayEvents(events);
       if (attempt < MAX_RENDER_ATTEMPTS) {
-        expect(state.previews.android.status).toBe('submitted');
+        expect(state.previews.android!.status).toBe('submitted');
         expect(state.status).toBe('submitted');
       } else {
-        expect(state.previews.android.status).toBe('failed');
+        expect(state.previews.android!.status).toBe('failed');
         expect(state.status).toBe('failed');
       }
-      expect(state.previews.android.attempts).toBe(attempt);
-      expect(state.previews.android.errorMessage).toBe('boom');
+      expect(state.previews.android!.attempts).toBe(attempt);
+      expect(state.previews.android!.errorMessage).toBe('boom');
     }
   });
 });
@@ -82,5 +82,15 @@ describe('isRenderable', () => {
   it('never offers ready or failed previews', () => {
     expect(isRenderable({ status: 'ready', attempts: 1 }, 0)).toBe(false);
     expect(isRenderable({ status: 'failed', attempts: 5 }, 0)).toBe(false);
+  });
+});
+
+describe('replay of submissions without a devices list (pre-gmail events)', () => {
+  it('falls back to iphone and android and ignores events for other devices', () => {
+    const legacy = ev('EmailSubmitted', { apiKeyId: 'k', fileName: 'a.zip', htmlEntry: 'a.html', entryCount: 1, zipSize: 10 }, 1);
+    const state = replayEvents([legacy, ev('PreviewRenderStarted', { device: 'gmail', attemptNumber: 1 }, 2)]);
+    expect(state.devices).toEqual(['iphone', 'android']);
+    expect(state.previews.gmail).toBeUndefined();
+    expect(state.status).toBe('submitted');
   });
 });

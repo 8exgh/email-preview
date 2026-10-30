@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import { runRenderPreviewsJob } from './jobs/render-previews.js';
 import { closeBrowsers } from './render/render-email.js';
+import { closeGmailBrowser } from './gmail/gmail-preview.js';
 
 dotenv.config();
 
@@ -50,6 +51,7 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`[Shutdown] ${signal} received`);
   stopping = true;
   await closeBrowsers();
+  await closeGmailBrowser();
   process.exit(0);
 }
 

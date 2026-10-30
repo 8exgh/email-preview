@@ -1,9 +1,10 @@
 # Email Preview
 
 Submit a zipped HTML email through the API and get back what it looks like on
-an **iPhone 15 Pro** (rendered in WebKit, as Apple Mail does) and a
-**Samsung Galaxy S24** (rendered in Chromium, as Gmail on Android does), as
-full-page PNGs at device resolution.
+an **iPhone 15 Pro** (rendered in WebKit, as Apple Mail does), a
+**Samsung Galaxy S24** (rendered in Chromium, as Gmail on Android does), and,
+on request, in **Gmail's web UI** (the email is really sent through a Gmail
+account and screenshotted in Gmail), as PNGs at device resolution.
 
 CQRS + Event Sourcing in the Adam Dymitruk / Martin Dilger event-modelling
 style, same shape as `inventory-shopify` and `starter-sites`: a Next.js
@@ -64,8 +65,17 @@ EMAIL_ID=$(uuidgen | tr A-Z a-z)
 curl -sS https://email-preview.fusenv.com/api/commands/submit-email \
   -H "X-API-Key: $API_KEY" \
   -F "emailId=$EMAIL_ID" \
-  -F "zip=@campaign.zip"
+  -F "zip=@campaign.zip" \
+  -F "devices=iphone,android,gmail"      # optional; default iphone,android
 ```
+
+`devices` picks the previews: `iphone`, `android`, and `gmail`. Gmail is
+opt-in because it sends a real email: the processor mails the HTML (relative
+images become inline attachments) from the configured Gmail account to
+itself with a unique token in the subject, opens Gmail in a browser using
+the admin's saved session, finds the message by that token, and screenshots
+Gmail's rendering of it at 1280 px wide. It takes a minute or so longer than
+the emulated devices.
 
 Response `201`:
 
@@ -141,6 +151,13 @@ The admin signs in at https://email-preview.fusenv.com with an emailed
   listed with its description.
 - **Submissions**: every email across all keys, per-device status, and the
   rendered previews.
+- **Gmail**: the Gmail account behind `gmail` previews. Enter a dedicated
+  Gmail address and a Google app password (for sending to itself over SMTP),
+  then capture a signed-in browser session on your machine with
+  `cd background-processor && npm run gmail:login` and upload the
+  `gmail-session.json` it writes. The page shows the last successful Gmail
+  preview and the last error; a sign-in error means the session expired and
+  needs re-capturing. Credentials never go through GitHub secrets.
 
 The admin token also works on the client endpoints (status, download, list)
 for any email.
@@ -154,6 +171,8 @@ for any email.
 | GET/POST | `/api/admin/api-keys` | admin | List / create API keys |
 | POST | `/api/admin/api-keys/{id}/revoke` | admin | Revoke a key |
 | GET | `/api/admin/emails` | admin | All submissions |
+| GET/PUT/DELETE | `/api/admin/gmail-account` | admin | Gmail account for `gmail` previews |
+| POST | `/api/admin/gmail-account/session` | admin | Upload the Gmail browser session |
 | POST | `/api/commands/submit-email` | client | Submit a zip (command) |
 | GET | `/api/queries/email-preview-status?emailId=` | client, admin | Per-device status + links |
 | GET | `/api/queries/emails` | client, admin | List submissions |
@@ -163,6 +182,8 @@ for any email.
 | POST | `/api/commands/begin-preview-render` | processor | Claim a render |
 | POST | `/api/commands/record-preview-rendered` | processor | Store the PNG |
 | POST | `/api/commands/record-preview-render-failed` | processor | Record a failed attempt |
+| GET | `/api/queries/gmail-account` | processor | Gmail credentials + session |
+| POST | `/api/commands/record-gmail-result` | processor | Last Gmail round-trip outcome |
 | GET | `/api/health` | anyone | Liveness + build commit |
 
 Sample requests live in `http/` (IntelliJ / VS Code REST client format), and
@@ -203,7 +224,8 @@ RENDER_TESTS=1 npx vitest run tests/render-email.test.ts          # real Chromiu
 ## Storage
 
 - `data/system.db`: `api_keys` (hash, prefix, description, created/last
-  used/revoked) and `login_codes`.
+  used/revoked), `login_codes`, and `gmail_account` (address, app password,
+  browser session, last result). The data directory is mode 700.
 - `data/events.db`: the event store, `events(aggregate_id, event_type,
   event_data, payload_blob, timestamp, version)` with
   `UNIQUE(aggregate_id, version)` as the optimistic-concurrency check. The

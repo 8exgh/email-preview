@@ -42,7 +42,9 @@ client minted. Every event in the system belongs to one email.
 
 ## Per-device state machine
 
-Each device (`iphone`, `android`) moves independently:
+Each requested device (`iphone`, `android`, and `gmail` when asked for in
+the `devices` field of the submission; `EmailSubmitted.devices` records the
+list, older events without it mean iphone + android) moves independently:
 
 ```
             BeginPreviewRender                 RecordPreviewRendered
@@ -77,8 +79,20 @@ started, and `submitted` before that.
 - The zip is validated at submission (one HTML file, no path traversal, size
   caps) so the processor never sees an archive it cannot render.
 
+## The gmail device
+
+`gmail` follows the same events as the emulated devices; only the
+processor's work differs. It sends the email from the configured Gmail
+account to itself with a token (`epv…`) in the subject, opens Gmail in a
+browser carrying the admin's uploaded session, searches for the token, opens
+the message and screenshots it. A missing account or an expired session is a
+normal `PreviewRenderFailed` (retried up to 5 times) and is also mirrored to
+the admin Gmail page through `record-gmail-result`, which is settings
+feedback, not a domain event.
+
 ## What is not event-sourced
 
-API keys and admin sign-in codes are infrastructure, not domain, and live in
-`system.db` like users do in the reference apps. Revoking a key does not
-touch the emails it submitted; the admin keeps seeing them.
+API keys, admin sign-in codes, and the Gmail account settings are
+infrastructure, not domain, and live in `system.db` like users do in the
+reference apps. Revoking a key does not touch the emails it submitted; the
+admin keeps seeing them.

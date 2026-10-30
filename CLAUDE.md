@@ -37,6 +37,10 @@ RENDER_TESTS=1 npx vitest run tests/render-email.test.ts   # real browsers; WebK
   (`requireClient`), processor key (`requireProcessor`). Status and download
   routes accept client-or-admin and check ownership via `canAccessEmail`.
 - Device profiles live only in `background-processor/src/render/devices.ts`;
-  the backend knows device names and labels, not browsers.
+  the backend knows device names and labels, not browsers. The `gmail`
+  device is different in kind (`background-processor/src/gmail`): it sends
+  real mail from the account configured on the admin Gmail page and drives
+  Gmail's web UI with the uploaded browser session; its DOM selectors
+  (`tr.zA`, `div.a3s`, `.adn`) are the first suspects when it breaks.
 - The Playwright version in `background-processor/package.json` must match
   the `mcr.microsoft.com/playwright` tag in its Dockerfile and the CI step.

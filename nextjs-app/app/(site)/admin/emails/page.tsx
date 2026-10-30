@@ -6,9 +6,9 @@ import { Header } from '@/components/Header';
 import { StatusBadge } from '@/components/StatusBadge';
 import { adminFetch, getSessionEmail, getToken } from '@/lib/client/session';
 
-type Device = 'iphone' | 'android';
-const DEVICES: Device[] = ['iphone', 'android'];
-const LABELS: Record<Device, string> = { iphone: 'iPhone', android: 'Android' };
+type Device = 'iphone' | 'android' | 'gmail';
+const DEVICES: Device[] = ['iphone', 'android', 'gmail'];
+const LABELS: Record<Device, string> = { iphone: 'iPhone', android: 'Android', gmail: 'Gmail' };
 
 interface ListedEmail {
   emailId: string;
@@ -16,7 +16,8 @@ interface ListedEmail {
   status: string;
   fileName: string;
   submittedAt: number;
-  previews: Record<Device, { status: string; attempts: number }>;
+  devices: Device[];
+  previews: Partial<Record<Device, { status: string; attempts: number }>>;
 }
 
 export default function AdminEmails() {
@@ -74,14 +75,14 @@ export default function AdminEmails() {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                {['Email', 'API key', 'Submitted', 'Overall', 'iPhone', 'Android'].map(h => (
+                {['Email', 'API key', 'Submitted', 'Overall', 'iPhone', 'Android', 'Gmail'].map(h => (
                   <th key={h} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {emails.length === 0 ? (
-                <tr><td colSpan={6} className="px-6 py-4 text-center text-gray-500">Nothing submitted yet.</td></tr>
+                <tr><td colSpan={7} className="px-6 py-4 text-center text-gray-500">Nothing submitted yet.</td></tr>
               ) : emails.map(e => (
                 <tr key={e.emailId} className="hover:bg-gray-50">
                   <td className="px-6 py-4 text-sm">
@@ -93,19 +94,26 @@ export default function AdminEmails() {
                     {new Date(e.submittedAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap"><StatusBadge status={e.status} /></td>
-                  {DEVICES.map(device => (
-                    <td key={device} className="px-6 py-4 whitespace-nowrap text-sm">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={e.previews[device].status} />
-                        {e.previews[device].status === 'ready' && (
-                          <button onClick={() => view(e.emailId, device)} className="text-blue-600 hover:text-blue-800">View</button>
+                  {DEVICES.map(device => {
+                    const p = e.previews[device];
+                    return (
+                      <td key={device} className="px-6 py-4 whitespace-nowrap text-sm">
+                        {!p ? (
+                          <span className="text-xs text-gray-300">not requested</span>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <StatusBadge status={p.status} />
+                            {p.status === 'ready' && (
+                              <button onClick={() => view(e.emailId, device)} className="text-blue-600 hover:text-blue-800">View</button>
+                            )}
+                            {p.attempts > 1 && p.status !== 'ready' && (
+                              <span className="text-xs text-gray-400">attempt {p.attempts}</span>
+                            )}
+                          </div>
                         )}
-                        {e.previews[device].attempts > 1 && e.previews[device].status !== 'ready' && (
-                          <span className="text-xs text-gray-400">attempt {e.previews[device].attempts}</span>
-                        )}
-                      </div>
-                    </td>
-                  ))}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -114,7 +122,7 @@ export default function AdminEmails() {
 
         {open && (
           <div className="fixed inset-0 bg-black/60 flex items-start justify-center p-4 overflow-auto" onClick={() => setOpen(null)}>
-            <div className="bg-white rounded-lg shadow-xl max-w-md w-full" onClick={e => e.stopPropagation()}>
+            <div className={`bg-white rounded-lg shadow-xl w-full ${open.device === 'gmail' ? 'max-w-4xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
               <div className="flex justify-between items-center px-4 py-3 border-b">
                 <div className="text-sm text-gray-700">{LABELS[open.device]} preview</div>
                 <div className="flex gap-3 text-sm">

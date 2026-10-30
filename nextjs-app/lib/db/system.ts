@@ -132,3 +132,78 @@ export function consumeLoginCode(id: number, at: number): void {
 export function deleteExpiredLoginCodes(now: number): void {
   getSystemDb().prepare('DELETE FROM login_codes WHERE expires_at < ?').run(now - 24 * 60 * 60 * 1000);
 }
+
+// ---------------------------------------------------------------------------
+// Gmail account used for the "gmail" preview: the processor sends the email
+// from this account to itself over SMTP (app password) and reads it back in a
+// browser session the admin captured once. Settings, not domain, so they live
+// here rather than in the event store. The data directory is mode 700.
+
+export interface GmailAccount {
+  address: string;
+  app_password: string;
+  session_json: string | null;   // Playwright storageState (cookies) for mail.google.com
+  session_uploaded_at: number | null;
+  updated_at: number;
+  last_ok_at: number | null;
+  last_error: string | null;
+  last_error_at: number | null;
+}
+
+function ensureGmailTable(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS gmail_account (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      address TEXT NOT NULL,
+      app_password TEXT NOT NULL,
+      session_json TEXT,
+      session_uploaded_at INTEGER,
+      updated_at INTEGER NOT NULL,
+      last_ok_at INTEGER,
+      last_error TEXT,
+      last_error_at INTEGER
+    );
+  `);
+}
+
+export function getGmailAccount(): GmailAccount | undefined {
+  const db = getSystemDb();
+  ensureGmailTable(db);
+  return db.prepare('SELECT * FROM gmail_account WHERE id = 1').get() as GmailAccount | undefined;
+}
+
+export function saveGmailAccount(params: { address: string; appPassword: string }, now = Date.now()): void {
+  const db = getSystemDb();
+  ensureGmailTable(db);
+  db.prepare(`
+    INSERT INTO gmail_account (id, address, app_password, updated_at)
+    VALUES (1, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET address = excluded.address, app_password = excluded.app_password,
+      updated_at = excluded.updated_at, last_error = NULL, last_error_at = NULL
+  `).run(params.address, params.appPassword, now);
+}
+
+export function saveGmailSession(sessionJson: string, now = Date.now()): boolean {
+  const db = getSystemDb();
+  ensureGmailTable(db);
+  const result = db.prepare(`
+    UPDATE gmail_account SET session_json = ?, session_uploaded_at = ?, updated_at = ?, last_error = NULL, last_error_at = NULL WHERE id = 1
+  `).run(sessionJson, now, now);
+  return result.changes === 1;
+}
+
+export function recordGmailResult(ok: boolean, error: string | null, now = Date.now()): void {
+  const db = getSystemDb();
+  ensureGmailTable(db);
+  if (ok) {
+    db.prepare('UPDATE gmail_account SET last_ok_at = ? WHERE id = 1').run(now);
+  } else {
+    db.prepare('UPDATE gmail_account SET last_error = ?, last_error_at = ? WHERE id = 1').run(error, now);
+  }
+}
+
+export function clearGmailAccount(): void {
+  const db = getSystemDb();
+  ensureGmailTable(db);
+  db.prepare('DELETE FROM gmail_account WHERE id = 1').run();
+}

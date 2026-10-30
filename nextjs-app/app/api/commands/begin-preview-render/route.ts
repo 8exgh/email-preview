@@ -8,7 +8,7 @@ const log = getLogger('api/commands/begin-preview-render');
 
 const Schema = z.object({
   emailId: z.string().uuid(),
-  device: z.enum(['iphone', 'android'])
+  device: z.enum(['iphone', 'android', 'gmail'])
 });
 
 // Processor: claim one (email, device) before rendering it. A 409 means

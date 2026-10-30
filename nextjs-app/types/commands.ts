@@ -5,6 +5,7 @@ export interface SubmitEmailCommand {
   apiKeyId: string;     // the key that submitted it (owner)
   fileName: string;
   zip: Buffer;
+  devices?: Device[];   // defaults to iphone + android; gmail is opt-in
 }
 
 export interface BeginPreviewRenderCommand {

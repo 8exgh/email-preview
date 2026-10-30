@@ -2,14 +2,32 @@ import {
   beginPreviewRender,
   ClaimRejected,
   getEmailSource,
+  getGmailAccount,
   getPreviewsToRender,
+  recordGmailResult,
   recordPreviewRendered,
   recordPreviewRenderFailed,
   RenderTask
 } from '../utils/api-client.js';
 import { DEVICE_PROFILES } from '../render/devices.js';
-import { buildZipSite } from '../render/zip-site.js';
+import { buildZipSite, ZipSite } from '../render/zip-site.js';
 import { renderEmail } from '../render/render-email.js';
+import { renderGmailPreview } from '../gmail/gmail-preview.js';
+
+async function renderForDevice(task: RenderTask, site: ZipSite, fileName: string) {
+  if (task.device === 'gmail') {
+    const account = await getGmailAccount(); // throws GmailNotConfigured -> recorded as a failed attempt
+    try {
+      const result = await renderGmailPreview(account, site, fileName);
+      await recordGmailResult(true, null).catch(() => undefined);
+      return result;
+    } catch (error: any) {
+      await recordGmailResult(false, error?.message || String(error)).catch(() => undefined);
+      throw error;
+    }
+  }
+  return renderEmail(site, DEVICE_PROFILES[task.device]);
+}
 
 // One job cycle: ask for the todo list, then for each (email, device):
 //   claim it (-> processing), render, report (-> ready) or report failure
@@ -47,11 +65,10 @@ export async function runRenderPreviewsJob(): Promise<void> {
       if (!sources.has(task.emailId)) sources.set(task.emailId, getEmailSource(task.emailId));
       const source = await sources.get(task.emailId)!;
       const site = buildZipSite(source.zip, source.htmlEntry);
-      const profile = DEVICE_PROFILES[task.device];
 
       const started = Date.now();
-      const result = await renderEmail(site, profile);
-      await recordPreviewRendered({ emailId: task.emailId, device: task.device, ...result });
+      const result = await renderForDevice(task, site, source.fileName);
+      await recordPreviewRendered({ emailId: task.emailId, device: task.device, png: result.png, width: result.width, height: result.height, engine: result.engine });
       console.log(`[Render Previews] ${label}: ready ${result.width}x${result.height} css px, ${result.png.length} bytes, ${Date.now() - started}ms (${result.engine})`);
     } catch (error: any) {
       const message = error?.message || String(error);

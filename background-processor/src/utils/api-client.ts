@@ -108,3 +108,32 @@ export async function recordPreviewRenderFailed(emailId: string, device: Device,
   });
   if (!response.ok) throw new Error(`Failed to record preview render failure: ${await errorText(response)}`);
 }
+
+export interface GmailAccountResponse {
+  address: string;
+  appPassword: string;
+  session: unknown;
+}
+
+export class GmailNotConfigured extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GmailNotConfigured';
+  }
+}
+
+export async function getGmailAccount(): Promise<GmailAccountResponse> {
+  const response = await fetch(`${getApiUrl()}/api/queries/gmail-account`, { headers: headers() });
+  if (response.status === 404) throw new GmailNotConfigured(await errorText(response));
+  if (!response.ok) throw new Error(`Failed to get Gmail account: ${await errorText(response)}`);
+  return await response.json() as GmailAccountResponse;
+}
+
+export async function recordGmailResult(ok: boolean, error: string | null): Promise<void> {
+  const response = await fetch(`${getApiUrl()}/api/commands/record-gmail-result`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ ok, error })
+  });
+  if (!response.ok) throw new Error(`Failed to record Gmail result: ${await errorText(response)}`);
+}

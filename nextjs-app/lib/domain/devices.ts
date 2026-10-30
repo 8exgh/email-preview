@@ -5,5 +5,6 @@ import { Device } from '@/types/events';
 // processor, which is the only component that drives a browser.
 export const DEVICE_INFO: Record<Device, { label: string; engine: string }> = {
   iphone: { label: 'iPhone 15 Pro', engine: 'webkit' },
-  android: { label: 'Samsung Galaxy S24', engine: 'chromium' }
+  android: { label: 'Samsung Galaxy S24', engine: 'chromium' },
+  gmail: { label: 'Gmail (web)', engine: 'gmail-web' }
 };

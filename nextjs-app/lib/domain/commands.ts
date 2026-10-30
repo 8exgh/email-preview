@@ -1,7 +1,7 @@
 import { insertEvent, loadEvents } from '@/lib/db/event-store';
 import { replayEvents, isRenderable, MAX_RENDER_ATTEMPTS } from './replay';
 import { inspectEmailZip } from '@/lib/zip/inspect';
-import { DEVICES, EmailSubmittedData, PreviewRenderFailedData, PreviewRenderStartedData, PreviewRenderedData } from '@/types/events';
+import { DEFAULT_DEVICES, Device, EmailSubmittedData, PreviewRenderFailedData, PreviewRenderStartedData, PreviewRenderedData } from '@/types/events';
 import {
   BeginPreviewRenderCommand,
   RecordPreviewRenderFailedCommand,
@@ -20,6 +20,9 @@ export class DomainError extends Error {
 // second submission under the same id instead of silently replacing it.
 export function handleSubmitEmail(command: SubmitEmailCommand): EmailSubmittedData {
   const { emailId, apiKeyId, fileName, zip } = command;
+  const devices: Device[] = command.devices && command.devices.length > 0
+    ? Array.from(new Set(command.devices))
+    : [...DEFAULT_DEVICES];
 
   const events = loadEvents(emailId);
   if (events.length > 0) {
@@ -34,7 +37,7 @@ export function handleSubmitEmail(command: SubmitEmailCommand): EmailSubmittedDa
     htmlEntry: inspection.htmlEntry,
     entryCount: inspection.entries.length,
     zipSize: zip.length,
-    devices: [...DEVICES]
+    devices
   };
 
   insertEvent({
@@ -60,6 +63,9 @@ export function handleBeginPreviewRender(command: BeginPreviewRenderCommand, now
   }
 
   const preview = state.previews[device];
+  if (!preview) {
+    throw new DomainError(`Preview ${device} was not requested for this email`, 404);
+  }
   if (!isRenderable(preview, now)) {
     throw new DomainError(`Preview ${device} is ${preview.status} and cannot be started`, 409);
   }
@@ -85,6 +91,9 @@ export function handleRecordPreviewRendered(command: RecordPreviewRenderedComman
   }
 
   const preview = state.previews[device];
+  if (!preview) {
+    throw new DomainError(`Preview ${device} was not requested for this email`, 404);
+  }
   if (preview.status !== 'processing') {
     throw new DomainError(`Preview ${device} is ${preview.status}, not processing`, 409);
   }
@@ -118,6 +127,9 @@ export function handleRecordPreviewRenderFailed(command: RecordPreviewRenderFail
   }
 
   const preview = state.previews[device];
+  if (!preview) {
+    throw new DomainError(`Preview ${device} was not requested for this email`, 404);
+  }
   if (preview.status !== 'processing') {
     throw new DomainError(`Preview ${device} is ${preview.status}, not processing`, 409);
   }

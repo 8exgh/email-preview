@@ -1,7 +1,7 @@
 import { getDevicePayloadBlob, getPayloadBlob, loadAllEvents, loadEvents } from '@/lib/db/event-store';
 import { replayEvents, isRenderable } from './replay';
 import { DEVICE_INFO } from './devices';
-import { Device, DEVICES, EmailState, Event } from '@/types/events';
+import { Device, EmailState, Event } from '@/types/events';
 import { EmailPreviewStatus, EmailSource, ListedEmail, PreviewLink, RenderTask } from '@/types/queries';
 
 function groupEventsByAggregate(events: Event[]): Map<string, Event[]> {
@@ -30,9 +30,9 @@ export function downloadPath(emailId: string, device: Device): string {
 
 // The client-facing read model: per-device status and, once ready, the link.
 export function toPreviewStatus(emailId: string, state: EmailState, baseUrl: string): EmailPreviewStatus {
-  const previews = {} as Record<Device, PreviewLink>;
-  for (const device of DEVICES) {
-    const p = state.previews[device];
+  const previews: Partial<Record<Device, PreviewLink>> = {};
+  for (const device of state.devices) {
+    const p = state.previews[device]!;
     const ready = p.status === 'ready';
     previews[device] = {
       device,
@@ -51,6 +51,7 @@ export function toPreviewStatus(emailId: string, state: EmailState, baseUrl: str
     fileName: state.fileName!,
     htmlEntry: state.htmlEntry!,
     submittedAt: state.submittedAt!,
+    devices: state.devices,
     previews
   };
 }
@@ -67,9 +68,9 @@ export function listEmails(apiKeyId?: string): ListedEmail[] {
     const state = replayEvents(events);
     if (state.status === 'not-submitted') continue;
     if (apiKeyId && state.apiKeyId !== apiKeyId) continue;
-    const previews = {} as ListedEmail['previews'];
-    for (const device of DEVICES) {
-      previews[device] = { status: state.previews[device].status, attempts: state.previews[device].attempts };
+    const previews: ListedEmail['previews'] = {};
+    for (const device of state.devices) {
+      previews[device] = { status: state.previews[device]!.status, attempts: state.previews[device]!.attempts };
     }
     emails.push({
       emailId,
@@ -77,6 +78,7 @@ export function listEmails(apiKeyId?: string): ListedEmail[] {
       status: state.status,
       fileName: state.fileName!,
       submittedAt: state.submittedAt!,
+      devices: state.devices,
       previews
     });
   }
@@ -90,8 +92,8 @@ export function getPreviewsToRender(now = Date.now()): RenderTask[] {
   for (const [emailId, events] of groupEventsByAggregate(loadAllEvents())) {
     const state = replayEvents(events);
     if (state.status === 'not-submitted') continue;
-    for (const device of DEVICES) {
-      const preview = state.previews[device];
+    for (const device of state.devices) {
+      const preview = state.previews[device]!;
       if (isRenderable(preview, now)) {
         tasks.push({ emailId, device, attemptNumber: preview.attempts + 1 });
       }
@@ -116,7 +118,7 @@ export interface PreviewAsset {
 
 export function getPreviewAsset(emailId: string, device: Device): PreviewAsset | null {
   const state = getEmailState(emailId);
-  if (!state || state.previews[device].status !== 'ready') return null;
+  if (!state || state.previews[device]?.status !== 'ready') return null;
   const image = getDevicePayloadBlob(emailId, 'PreviewRendered', device);
   if (!image) return null;
   return { image, contentType: 'image/png', fileName: `${emailId}-${device}.png` };
