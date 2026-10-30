@@ -4,7 +4,7 @@ Email Preview: API clients submit a zipped HTML email, a background processor
 renders it as an iPhone (WebKit) and an Android (Chromium) full-page PNG, and
 clients poll a status query for download links. CQRS + Event Sourcing in the
 shape of `inventory-shopify` / `starter-sites`; deploys through `devops` to
-Server16 as https://email-preview.fusenv.com.
+Server14 (runner `openclaw-dc`, residential IP) as https://email-preview.fusenv.com.
 
 ## Layout
 
