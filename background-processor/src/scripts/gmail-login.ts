@@ -16,8 +16,14 @@ import path from 'path';
 
 const LOGIN_TIMEOUT_MINUTES = parseInt(process.env.LOGIN_TIMEOUT_MINUTES || '15', 10);
 
+// Signed in and looking at the mailbox: the URL is under /mail/ (not an
+// accounts.google.com sign-in page) and either the tab title says Gmail with
+// an Inbox, or the message list / Compose button exists.
 async function inboxLoaded(page: Page): Promise<boolean> {
-  if (!/mail\.google\.com\/mail\/u\/\d+\/#/.test(page.url())) return false;
+  const url = page.url();
+  if (!/^https:\/\/mail\.google\.com\/mail\//.test(url)) return false;
+  const title = await page.title().catch(() => '');
+  if (/^(Inbox|Gmail)\b/.test(title) && /Gmail/.test(title)) return true;
   const rows = await page.locator('tr.zA').count().catch(() => 0);
   const compose = await page.locator('div[gh="cm"], div[role="button"]:has-text("Compose")').count().catch(() => 0);
   return rows > 0 || compose > 0;
