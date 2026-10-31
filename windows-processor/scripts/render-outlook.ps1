@@ -145,28 +145,14 @@ function Bitmap-Hash([System.Drawing.Bitmap]$bmp) {
   return $hash
 }
 
-# Does the Word body still scroll? Scroll to the bottom with a window message
-# and compare pixels; identical means everything is already visible.
-function Body-Scrolls([IntPtr]$body) {
-  $before = Capture-Bitmap $body
-  $a = Bitmap-Hash $before; $before.Dispose()
-  [void][EpWin32]::SendMessage($body, 0x115, [IntPtr]7, [IntPtr]::Zero)   # WM_VSCROLL, SB_BOTTOM
-  Start-Sleep -Milliseconds 350
-  $after = Capture-Bitmap $body
-  $b = Bitmap-Hash $after; $after.Dispose()
-  [void][EpWin32]::SendMessage($body, 0x115, [IntPtr]6, [IntPtr]::Zero)   # SB_TOP
-  Start-Sleep -Milliseconds 250
-  return ($a -ne $b)
-}
-
 # Last row inside [top, bottom) of the bitmap that differs from the bottom
 # row (the body background), sampling every 3rd pixel across [left, right).
 function Last-ContentRow([System.Drawing.Bitmap]$bmp, [int]$left, [int]$top, [int]$right, [int]$bottom) {
   $bottom = [Math]::Min($bottom, $bmp.Height) - 1
   $right = [Math]::Min($right, $bmp.Width)
   $bg = $bmp.GetPixel([Math]::Min($left + 5, $right - 1), $bottom)
-  for ($y = $bottom; $y -gt $top; $y--) {
-    for ($x = $left + 2; $x -lt $right; $x += 3) {
+  for ($y = $bottom; $y -gt $top; $y -= 2) {
+    for ($x = $left + 2; $x -lt $right; $x += 4) {
       $px = $bmp.GetPixel($x, $y)
       if ([Math]::Abs($px.R - $bg.R) + [Math]::Abs($px.G - $bg.G) + [Math]::Abs($px.B - $bg.B) -gt 24) { return $y }
     }
@@ -310,11 +296,11 @@ try {
   [void][EpWin32]::SetForegroundWindow($hwnd)
   Start-Sleep -Seconds 3   # let Word lay out the body and load inline images
 
-  # Grow the window until the whole message is visible (no scrolling in the
-  # Word body), so the capture is the full email rather than one screenful.
-  # Word's object model is not reliably reachable from here, so the test is
-  # behavioural: scroll the body window to its end and see whether the pixels
-  # change. Afterwards the blank space under the content is trimmed.
+  # Make the window tall enough for any reasonable email (PrintWindow renders
+  # the parts that lie off the physical screen), capture it, then trim the
+  # blank space under the last row of content. Word's object model and
+  # scroll bar are not reliably reachable from here, so the content height
+  # comes from the pixels themselves.
   $contentHeight = 0
   $finalHeight = $WindowHeight
   $bodyRel = $null
@@ -322,29 +308,25 @@ try {
     $bodies = [EpWin32]::FindChildrenByClass($hwnd, '_WwG')
     if ($bodies.Count -eq 0) { throw 'no Word body window (_WwG) in the inspector' }
     $body = $bodies[0]
-    $rounds = 0
-    while ((Body-Scrolls $body) -and $finalHeight -lt $MaxWindowHeight -and $rounds -lt 12) {
-      $rounds++
-      $finalHeight = [Math]::Min($MaxWindowHeight, [int]($finalHeight + [Math]::Max(500, $finalHeight * 0.75)))
-      [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
-      Start-Sleep -Milliseconds 900
-      Log "body still scrolls; window now ${WindowWidth}x${finalHeight}"
-    }
+    $finalHeight = $MaxWindowHeight
+    [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+    Start-Sleep -Milliseconds 1500
     $wrect = New-Object EpWin32+RECT; [void][EpWin32]::GetWindowRect($hwnd, [ref]$wrect)
     $brect = New-Object EpWin32+RECT; [void][EpWin32]::GetWindowRect($body, [ref]$brect)
     $bodyRel = @{ left = $brect.Left - $wrect.Left; top = $brect.Top - $wrect.Top; right = $brect.Right - $wrect.Left; bottom = $brect.Bottom - $wrect.Top }
-    Log "window ${WindowWidth}x${finalHeight} after $rounds growth round(s); body at y=$($bodyRel.top)..$($bodyRel.bottom)"
+    Log "window ${WindowWidth}x$($wrect.Bottom - $wrect.Top); body at y=$($bodyRel.top)..$($bodyRel.bottom)"
   } catch {
-    Log "Could not measure the message height ($($_.Exception.Message)); capturing the window as is"
+    Log "Could not size the window to the message ($($_.Exception.Message)); capturing it as is"
   }
 
   $full = Capture-Bitmap $hwnd
   $cropHeight = $full.Height
-  if ($bodyRel -ne $null -and $finalHeight -gt $WindowHeight) {
+  if ($bodyRel -ne $null -and $full.Height -gt $WindowHeight) {
     try {
-      $lastRow = Last-ContentRow $full $bodyRel.left ($bodyRel.top + 10) $bodyRel.right $bodyRel.bottom
+      $lastRow = Last-ContentRow $full $bodyRel.left ($bodyRel.top + 10) $bodyRel.right ([Math]::Min($bodyRel.bottom, $full.Height))
       $cropHeight = [Math]::Max($WindowHeight, [Math]::Min($full.Height, $lastRow + 40))
       $contentHeight = [Math]::Max(0, $lastRow - $bodyRel.top)
+      if ($lastRow -ge $full.Height - 60) { Log "content reaches the bottom of a ${MaxWindowHeight}px window; the email may be truncated" }
       Log "last content row $lastRow; cropping to ${cropHeight}px (content ~${contentHeight}px)"
     } catch { Log "Could not trim ($($_.Exception.Message))" }
   }
