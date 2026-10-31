@@ -11,7 +11,7 @@ Content-Disposition: form-data; name="emailId"
 --WebAppBoundary
 Content-Disposition: form-data; name="devices"
 
-iphone,android,gmail
+iphone,android,gmail,outlook
 --WebAppBoundary
 Content-Disposition: form-data; name="zip"; filename="campaign.zip"
 Content-Type: application/zip
@@ -33,6 +33,10 @@ X-API-Key: {{apiKey}}
 
 ### Download the Gmail preview (PNG; only if "gmail" was in devices)
 GET {{host}}/api/previews/00000000-0000-4000-8000-000000000001/gmail
+X-API-Key: {{apiKey}}
+
+### Download the Outlook preview (PNG; only if "outlook" was in devices)
+GET {{host}}/api/previews/00000000-0000-4000-8000-000000000001/outlook
 X-API-Key: {{apiKey}}
 
 ### Everything this key has submitted

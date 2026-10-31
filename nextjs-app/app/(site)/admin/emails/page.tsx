@@ -6,9 +6,9 @@ import { Header } from '@/components/Header';
 import { StatusBadge } from '@/components/StatusBadge';
 import { adminFetch, getSessionEmail, getToken } from '@/lib/client/session';
 
-type Device = 'iphone' | 'android' | 'gmail';
-const DEVICES: Device[] = ['iphone', 'android', 'gmail'];
-const LABELS: Record<Device, string> = { iphone: 'iPhone', android: 'Android', gmail: 'Gmail' };
+type Device = 'iphone' | 'android' | 'gmail' | 'outlook';
+const DEVICES: Device[] = ['iphone', 'android', 'gmail', 'outlook'];
+const LABELS: Record<Device, string> = { iphone: 'iPhone', android: 'Android', gmail: 'Gmail', outlook: 'Outlook' };
 
 interface ListedEmail {
   emailId: string;
@@ -75,14 +75,14 @@ export default function AdminEmails() {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                {['Email', 'API key', 'Submitted', 'Overall', 'iPhone', 'Android', 'Gmail'].map(h => (
+                {['Email', 'API key', 'Submitted', 'Overall', 'iPhone', 'Android', 'Gmail', 'Outlook'].map(h => (
                   <th key={h} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {emails.length === 0 ? (
-                <tr><td colSpan={7} className="px-6 py-4 text-center text-gray-500">Nothing submitted yet.</td></tr>
+                <tr><td colSpan={8} className="px-6 py-4 text-center text-gray-500">Nothing submitted yet.</td></tr>
               ) : emails.map(e => (
                 <tr key={e.emailId} className="hover:bg-gray-50">
                   <td className="px-6 py-4 text-sm">
@@ -122,7 +122,7 @@ export default function AdminEmails() {
 
         {open && (
           <div className="fixed inset-0 bg-black/60 flex items-start justify-center p-4 overflow-auto" onClick={() => setOpen(null)}>
-            <div className={`bg-white rounded-lg shadow-xl w-full ${open.device === 'gmail' ? 'max-w-4xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+            <div className={`bg-white rounded-lg shadow-xl w-full ${open.device === 'gmail' || open.device === 'outlook' ? 'max-w-4xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
               <div className="flex justify-between items-center px-4 py-3 border-b">
                 <div className="text-sm text-gray-700">{LABELS[open.device]} preview</div>
                 <div className="flex gap-3 text-sm">

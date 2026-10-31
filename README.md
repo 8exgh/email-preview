@@ -4,7 +4,8 @@ Submit a zipped HTML email through the API and get back what it looks like on
 an **iPhone 15 Pro** (rendered in WebKit, as Apple Mail does), a
 **Samsung Galaxy S24** (rendered in Chromium, as Gmail on Android does), and,
 on request, in **Gmail's web UI** (the email is really sent through a Gmail
-account and screenshotted in Gmail), as PNGs at device resolution.
+account and screenshotted in Gmail) and in **classic Outlook for Windows**
+(rendered by Outlook itself on a Windows VM), as PNGs at device resolution.
 
 CQRS + Event Sourcing in the Adam Dymitruk / Martin Dilger event-modelling
 style, same shape as `inventory-shopify` and `starter-sites`: a Next.js
@@ -66,10 +67,15 @@ curl -sS https://email-preview.fusenv.com/api/commands/submit-email \
   -H "X-API-Key: $API_KEY" \
   -F "emailId=$EMAIL_ID" \
   -F "zip=@campaign.zip" \
-  -F "devices=iphone,android,gmail"      # optional; default iphone,android
+  -F "devices=iphone,android,gmail,outlook"   # optional; default iphone,android
 ```
 
-`devices` picks the previews: `iphone`, `android`, and `gmail`. Gmail is
+`devices` picks the previews: `iphone`, `android`, `gmail`, and `outlook`.
+`outlook` is classic Outlook for Windows, the Word-engine renderer: a worker
+on a Windows VM builds the message in Outlook through COM with the zip's
+images embedded, sends it to the account's own address, opens the received
+copy and captures the Outlook window (1366x900). See
+[windows-processor/README.md](windows-processor/README.md). Gmail is
 opt-in because it sends a real email: the processor mails the HTML (relative
 images become inline attachments) from the configured Gmail account to
 itself with a unique token in the subject, opens Gmail in a browser using
@@ -177,7 +183,7 @@ for any email.
 | GET | `/api/queries/email-preview-status?emailId=` | client, admin | Per-device status + links |
 | GET | `/api/queries/emails` | client, admin | List submissions |
 | GET | `/api/previews/{emailId}/{iphone\|android}` | client, admin | Download the PNG |
-| GET | `/api/queries/previews-to-render` | processor | Todo list |
+| GET | `/api/queries/previews-to-render?devices=` | processor | Todo list, filtered to the caller's devices |
 | GET | `/api/queries/email-source?emailId=` | processor | The submitted zip |
 | POST | `/api/commands/begin-preview-render` | processor | Claim a render |
 | POST | `/api/commands/record-preview-rendered` | processor | Store the PNG |
@@ -188,6 +194,17 @@ for any email.
 
 Sample requests live in `http/` (IntelliJ / VS Code REST client format), and
 `samples/sample-email.zip` is a ready-made submission.
+
+## Processors
+
+Two workers share one todo-list read model and claim only what they can
+render (`/api/queries/previews-to-render?devices=`):
+
+- `background-processor/` (Linux, Docker, Server14): `iphone`, `android`,
+  `gmail`.
+- `windows-processor/` (Windows VM on Server9): `outlook`. It authenticates
+  with its own processor key (`BACKGROUND_PROCESSOR_API_KEYS_EXTRA` on the
+  backend) and is built from source on the VM by its deploy workflow.
 
 ## Running locally
 
@@ -243,7 +260,9 @@ Server14 (the OpenClaw box on a residential connection, runner label
 `openclaw-dc`, so Gmail previews sign in and send from a home IP). Loopback
 port 3121, data in `/opt/email-preview/data`, secrets generated on the first
 deploy into `/opt/email-preview/data/app.env`; the processor uses host
-networking to reach the backend on that port. The public hostname is served
+networking to reach the backend on that port. The same dispatch also runs
+`deploy-email-preview-windows.yml`, which builds and restarts the Outlook
+worker on the Server9 Windows VM (runner `server9-email-preview`). The public hostname is served
 by Server14's own Cloudflare tunnel (`configure-email-preview-cloudflare.yml`,
 HTTP/2 transport because the residential path drops QUIC). See
 `devops/Server14/email-preview/deploy.txt`.

@@ -1,0 +1,228 @@
+<#
+.SYNOPSIS
+  Renders an HTML email in classic Outlook for Windows and captures the window.
+
+.DESCRIPTION
+  Driven by the Windows processor (src/outlook/render-outlook.ts). Reads a
+  manifest (subject, token, html path, cid attachments), builds the message
+  through Outlook's COM object model, then either
+
+    send    - sends it to the account's own address, waits for the received
+              copy in the Inbox, opens it (reading view, the Word engine as a
+              recipient sees it) and captures the inspector window
+    compose - opens the unsent message's inspector (no account needed) and
+              captures that
+
+  and writes a PNG. Prints exactly one JSON line on stdout; everything else
+  goes to stderr. Needs an interactive desktop session (Outlook windows must
+  exist on a screen); a GitHub runner installed as a Windows service cannot
+  do this. Run the runner (and this worker) in the logged-in session.
+
+  -Check reports whether Outlook is automatable from this session.
+#>
+[CmdletBinding()]
+param(
+  [string]$Manifest,
+  [string]$Out,
+  [ValidateSet('auto', 'send', 'compose')] [string]$Mode = 'auto',
+  [int]$TimeoutSeconds = 180,
+  [int]$WindowWidth = 1366,
+  [int]$WindowHeight = 900,
+  [switch]$Check
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+
+function Log([string]$message) { [Console]::Error.WriteLine("[render-outlook] $message") }
+function Emit($object) { [Console]::Out.WriteLine(($object | ConvertTo-Json -Compress -Depth 4)) }
+function Fail([string]$message) { Emit @{ error = $message }; exit 1 }
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class EpWin32 {
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint nFlags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int w, int h, bool repaint);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  public static List<IntPtr> FindByTitle(string needle) {
+    var found = new List<IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(1024);
+      GetWindowText(h, sb, 1024);
+      if (sb.ToString().IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+
+function Get-SessionInfo {
+  $process = Get-Process -Id $PID
+  return @{ sessionId = $process.SessionId; interactive = [Environment]::UserInteractive; user = [Environment]::UserName }
+}
+
+function Capture-Window([IntPtr]$hwnd, [string]$path) {
+  $rect = New-Object EpWin32+RECT
+  [void][EpWin32]::GetWindowRect($hwnd, [ref]$rect)
+  $w = $rect.Right - $rect.Left
+  $h = $rect.Bottom - $rect.Top
+  if ($w -le 0 -or $h -le 0) { throw "Outlook window has no size ($w x $h)" }
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $hdc = $g.GetHdc()
+  try {
+    # PW_RENDERFULLCONTENT (2) captures DirectComposition/Word surfaces that plain PrintWindow misses
+    [void][EpWin32]::PrintWindow($hwnd, $hdc, 2)
+  } finally {
+    $g.ReleaseHdc($hdc)
+    $g.Dispose()
+  }
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  return @{ width = $w; height = $h }
+}
+
+function Find-InspectorWindow([string]$needle, [int]$waitSeconds) {
+  $deadline = (Get-Date).AddSeconds($waitSeconds)
+  while ((Get-Date) -lt $deadline) {
+    $handles = [EpWin32]::FindByTitle($needle)
+    if ($handles.Count -gt 0) { return $handles[0] }
+    Start-Sleep -Milliseconds 500
+  }
+  throw "No Outlook window with '$needle' in its title appeared within ${waitSeconds}s"
+}
+
+function Get-Outlook {
+  try {
+    return New-Object -ComObject Outlook.Application
+  } catch {
+    throw "Outlook COM object unavailable: $($_.Exception.Message). Is classic Outlook installed and is this an interactive session?"
+  }
+}
+
+function Get-AccountAddress($namespace) {
+  foreach ($account in $namespace.Accounts) {
+    if ($account.SmtpAddress) { return [string]$account.SmtpAddress }
+  }
+  return $null
+}
+
+if ($Check) {
+  try {
+    $info = Get-SessionInfo
+    $outlook = Get-Outlook
+    $namespace = $outlook.GetNamespace('MAPI')
+    $address = Get-AccountAddress $namespace
+    Emit @{
+      ok = $true
+      outlookVersion = [string]$outlook.Version
+      accounts = [int]$namespace.Accounts.Count
+      address = $address
+      sessionId = $info.sessionId
+      interactive = $info.interactive
+      user = $info.user
+      defaultMode = $(if ($address) { 'send' } else { 'compose' })
+    }
+    exit 0
+  } catch {
+    Fail $_.Exception.Message
+  }
+}
+
+if (-not $Manifest -or -not $Out) { Fail 'Manifest and Out are required' }
+
+$inspector = $null
+$item = $null
+try {
+  $session = Get-SessionInfo
+  if ($session.sessionId -eq 0) { throw 'Running in session 0 (service); Outlook needs an interactive desktop session' }
+
+  $spec = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
+  $html = Get-Content -LiteralPath $spec.html -Raw -Encoding UTF8
+  $subject = [string]$spec.subject
+  $token = [string]$spec.token
+
+  $outlook = Get-Outlook
+  $namespace = $outlook.GetNamespace('MAPI')
+  $address = Get-AccountAddress $namespace
+  $effectiveMode = $Mode
+  if ($effectiveMode -eq 'auto') { $effectiveMode = $(if ($address) { 'send' } else { 'compose' }) }
+  if ($effectiveMode -eq 'send' -and -not $address) { throw 'Mode send needs an account in Outlook; none found' }
+  Log "Outlook $($outlook.Version), mode $effectiveMode, account $address"
+
+  $mail = $outlook.CreateItem(0)   # olMailItem
+  $mail.Subject = $subject
+  $mail.BodyFormat = 2             # olFormatHTML
+  foreach ($attachment in $spec.attachments) {
+    $added = $mail.Attachments.Add([string]$attachment.path, 1, 0)   # olByValue, position 0 = not in body text
+    $added.PropertyAccessor.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F', [string]$attachment.cid)   # PR_ATTACH_CONTENT_ID
+    $added.PropertyAccessor.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x7FFE000B', $true)                   # PR_ATTACHMENT_HIDDEN
+  }
+  $mail.HTMLBody = $html
+
+  if ($effectiveMode -eq 'send') {
+    $mail.To = $address
+    $mail.Send()
+    Log "Sent to $address; waiting for it to arrive"
+    $inbox = $namespace.GetDefaultFolder(6)   # olFolderInbox
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $item = $null
+    $lastSync = Get-Date
+    while ((Get-Date) -lt $deadline) {
+      $items = $inbox.Items
+      $items.Sort('[ReceivedTime]', $true)
+      $item = $items.Find("[Subject] = '$($subject.Replace("'", "''"))'")
+      if ($item) { break }
+      if (((Get-Date) - $lastSync).TotalSeconds -ge 10) {
+        try { $namespace.SendAndReceive($false) } catch { Log "SendAndReceive: $($_.Exception.Message)" }
+        $lastSync = Get-Date
+      }
+      Start-Sleep -Seconds 3
+    }
+    if (-not $item) { throw "The message ($token) did not arrive in the Inbox within ${TimeoutSeconds}s" }
+    Log 'Message arrived; opening it'
+  } else {
+    $mail.Save()
+    $item = $mail
+  }
+
+  $inspector = $item.GetInspector
+  $inspector.Display($false)
+  $hwnd = Find-InspectorWindow $token 30
+  [void][EpWin32]::ShowWindow($hwnd, 9)   # SW_RESTORE
+  [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $WindowHeight, $true)
+  [void][EpWin32]::SetForegroundWindow($hwnd)
+  Start-Sleep -Seconds 3   # let Word lay out the body and load inline images
+
+  $size = Capture-Window $hwnd $Out
+  Log "Captured $($size.width)x$($size.height) to $Out"
+
+  try { $inspector.Close(1) } catch { }   # olDiscard
+  try { $item.Delete() } catch { }
+  if ($effectiveMode -eq 'send') {
+    try {
+      $sent = $namespace.GetDefaultFolder(5).Items   # olFolderSentMail
+      $copy = $sent.Find("[Subject] = '$($subject.Replace("'", "''"))'")
+      if ($copy) { $copy.Delete() }
+    } catch { }
+  }
+
+  Emit @{ ok = $true; width = $size.width; height = $size.height; mode = $effectiveMode; outlookVersion = [string]$outlook.Version; token = $token }
+  exit 0
+} catch {
+  if ($inspector) { try { $inspector.Close(1) } catch { } }
+  Fail $_.Exception.Message
+}

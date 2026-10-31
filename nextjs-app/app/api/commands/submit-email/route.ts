@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 const FieldsSchema = z.object({
   emailId: z.string().uuid('emailId must be a UUID'),
   // "iphone,android,gmail" or repeated devices fields; default iphone + android
-  devices: z.array(z.enum(['iphone', 'android', 'gmail'], { message: 'devices may contain iphone, android, gmail' })).min(1).optional()
+  devices: z.array(z.enum(['iphone', 'android', 'gmail', 'outlook'], { message: 'devices may contain iphone, android, gmail, outlook' })).min(1).optional()
 });
 
 function devicesFromForm(form: FormData): string[] | undefined {
@@ -27,7 +27,7 @@ function devicesFromForm(form: FormData): string[] | undefined {
 // API client: multipart/form-data with
 //   emailId - a UUID the client minted; must be new to the system
 //   zip     - the email's HTML file plus any images it references
-//   devices - optional, e.g. "iphone,android,gmail" (default iphone,android)
+//   devices - optional, e.g. "iphone,android,gmail,outlook" (default iphone,android)
 // Replies with the same document the status query returns, so a client can
 // store the download links' shape straight away.
 export async function POST(request: NextRequest) {

@@ -9,7 +9,7 @@ import {
   recordPreviewRenderFailed,
   RenderTask
 } from '../utils/api-client.js';
-import { DEVICE_PROFILES } from '../render/devices.js';
+import { DEVICE_PROFILES, SUPPORTED_DEVICES } from '../render/devices.js';
 import { buildZipSite, ZipSite } from '../render/zip-site.js';
 import { renderEmail } from '../render/render-email.js';
 import { renderGmailPreview } from '../gmail/gmail-preview.js';
@@ -26,6 +26,7 @@ async function renderForDevice(task: RenderTask, site: ZipSite, fileName: string
       throw error;
     }
   }
+  if (task.device === 'outlook') throw new Error('outlook renders on the Windows worker');
   return renderEmail(site, DEVICE_PROFILES[task.device]);
 }
 
@@ -35,7 +36,7 @@ async function renderForDevice(task: RenderTask, site: ZipSite, fileName: string
 export async function runRenderPreviewsJob(): Promise<void> {
   let tasks: RenderTask[];
   try {
-    tasks = await getPreviewsToRender();
+    tasks = (await getPreviewsToRender(SUPPORTED_DEVICES)).filter(t => SUPPORTED_DEVICES.includes(t.device));
   } catch (error: any) {
     console.error('[Render Previews] Could not fetch tasks:', error.message);
     return;

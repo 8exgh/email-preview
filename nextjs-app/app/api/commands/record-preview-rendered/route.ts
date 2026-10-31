@@ -13,7 +13,7 @@ const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 
 const FieldsSchema = z.object({
   emailId: z.string().uuid(),
-  device: z.enum(['iphone', 'android', 'gmail']),
+  device: z.enum(['iphone', 'android', 'gmail', 'outlook']),
   width: z.coerce.number().int().positive(),
   height: z.coerce.number().int().positive(),
   engine: z.string().trim().min(1).max(40)

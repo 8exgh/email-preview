@@ -34,8 +34,9 @@ async function errorText(response: Response): Promise<string> {
   }
 }
 
-export async function getPreviewsToRender(): Promise<RenderTask[]> {
-  const response = await fetch(`${getApiUrl()}/api/queries/previews-to-render`, { headers: headers() });
+export async function getPreviewsToRender(devices: readonly Device[]): Promise<RenderTask[]> {
+  const query = encodeURIComponent(devices.join(','));
+  const response = await fetch(`${getApiUrl()}/api/queries/previews-to-render?devices=${query}`, { headers: headers() });
   if (!response.ok) throw new Error(`Failed to get previews to render: ${await errorText(response)}`);
   const data = await response.json() as { tasks: RenderTask[] };
   return data.tasks;

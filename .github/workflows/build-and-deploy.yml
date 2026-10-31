@@ -1,7 +1,8 @@
 # Test -> build both images -> push to ghcr.io -> ask the devops repo to deploy.
 # The dispatch carries immutable image digests plus the commit they were built
-# from; devops/.github/workflows/deploy-email-preview.yml listens for
-# repository_dispatch type "email-preview-deploy" and runs on Server16.
+# from; in devops, deploy-email-preview.yml (Server14, Linux containers) and
+# deploy-email-preview-windows.yml (Server9 Windows VM, Outlook worker built
+# from source) both listen for repository_dispatch type "email-preview-deploy".
 # The only secret this repo needs is DEPLOY_TOKEN (a PAT that can dispatch to
 # 8exgh/devops), provisioned by that deploy workflow's configure_repository job.
 name: Build and Deploy
@@ -40,6 +41,12 @@ jobs:
           npm test
       - name: Processor typecheck and unit tests
         working-directory: background-processor
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Windows processor typecheck and unit tests (the PowerShell half only runs on the VM)
+        working-directory: windows-processor
         run: |
           npm ci
           npm run typecheck

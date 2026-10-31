@@ -3,7 +3,10 @@
 //
 // iPhone renders in WebKit because Apple Mail on iOS is a WebKit view;
 // Android renders in Chromium because Gmail/Samsung Email are Blink views.
-export type Device = 'iphone' | 'android' | 'gmail';
+export type Device = 'iphone' | 'android' | 'gmail' | 'outlook';
+
+// What this (Linux) processor renders. outlook belongs to the Windows worker.
+export const SUPPORTED_DEVICES: readonly Device[] = ['iphone', 'android', 'gmail'] as const;
 
 export type Engine = 'webkit' | 'chromium';
 
@@ -22,7 +25,7 @@ export interface DeviceProfile {
   hasTouch: boolean;
 }
 
-export const DEVICE_PROFILES: Record<Exclude<Device, 'gmail'>, DeviceProfile> = {
+export const DEVICE_PROFILES: Record<Exclude<Device, 'gmail' | 'outlook'>, DeviceProfile> = {
   iphone: {
     device: 'iphone',
     label: 'iPhone 15 Pro',
@@ -48,5 +51,5 @@ export const DEVICE_PROFILES: Record<Exclude<Device, 'gmail'>, DeviceProfile> = 
 };
 
 export function isDevice(value: unknown): value is Device {
-  return value === 'iphone' || value === 'android' || value === 'gmail';
+  return value === 'iphone' || value === 'android' || value === 'gmail' || value === 'outlook';
 }

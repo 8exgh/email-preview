@@ -164,3 +164,18 @@ describe('requested devices', () => {
     expect(getPreviewAsset(EMAIL_ID, 'android')).toBeNull();
   });
 });
+
+describe('outlook device and per-worker todo lists', () => {
+  it('lets each worker ask only for the devices it renders', () => {
+    handleSubmitEmail({ emailId: EMAIL_ID, apiKeyId: API_KEY_ID, fileName: 'c.zip', zip: sampleEmailZip(), devices: ['iphone', 'outlook', 'gmail'] });
+    const all = getPreviewsToRender();
+    expect(all.map(t => t.device).sort()).toEqual(['gmail', 'iphone', 'outlook']);
+    expect(getPreviewsToRender(Date.now(), ['outlook']).map(t => t.device)).toEqual(['outlook']);
+    expect(getPreviewsToRender(Date.now(), ['iphone', 'android', 'gmail']).map(t => t.device).sort()).toEqual(['gmail', 'iphone']);
+
+    handleBeginPreviewRender({ emailId: EMAIL_ID, device: 'outlook' });
+    handleRecordPreviewRendered({ emailId: EMAIL_ID, device: 'outlook', image: TINY_PNG, width: 1366, height: 900, engine: 'outlook-desktop' });
+    const status = getEmailPreviewStatus(EMAIL_ID, BASE)!;
+    expect(status.previews.outlook).toMatchObject({ status: 'ready', label: 'Outlook (classic, Windows)', engine: 'outlook-desktop', downloadUrl: `${BASE}/api/previews/${EMAIL_ID}/outlook` });
+  });
+});

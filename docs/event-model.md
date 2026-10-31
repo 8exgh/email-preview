@@ -42,8 +42,8 @@ client minted. Every event in the system belongs to one email.
 
 ## Per-device state machine
 
-Each requested device (`iphone`, `android`, and `gmail` when asked for in
-the `devices` field of the submission; `EmailSubmitted.devices` records the
+Each requested device (`iphone`, `android`, and `gmail` / `outlook` when
+asked for in the `devices` field of the submission; `EmailSubmitted.devices` records the
 list, older events without it mean iphone + android) moves independently:
 
 ```
@@ -78,6 +78,13 @@ started, and `submitted` before that.
   preview that is `processing`.
 - The zip is validated at submission (one HTML file, no path traversal, size
   caps) so the processor never sees an archive it cannot render.
+
+## Two processors, one queue
+
+`previews-to-render` takes `?devices=`; the Linux processor asks for
+iphone, android and gmail, the Windows worker for outlook. Claims still go
+through `BeginPreviewRender`, so nothing changes in the event model when a
+device moves between workers. Each worker has its own processor key.
 
 ## The gmail device
 

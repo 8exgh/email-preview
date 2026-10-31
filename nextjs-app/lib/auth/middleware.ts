@@ -9,7 +9,7 @@ const log = getLogger('auth/middleware');
 // Three callers, three credentials:
 //   admin      - JWT from the email-code sign in (Authorization: Bearer <jwt>)
 //   API client - key created by the admin (X-API-Key: ep_... or Authorization: Bearer ep_...)
-//   processor  - the shared BACKGROUND_PROCESSOR_API_KEY (X-API-Key)
+//   processor  - a BACKGROUND_PROCESSOR_API_KEY (X-API-Key); see getProcessorKeys
 
 export type Principal =
   | { kind: 'admin'; email: string }
@@ -27,12 +27,16 @@ function presentedApiKey(request: NextRequest): string | null {
   return request.headers.get('X-API-Key')?.trim() || bearer(request);
 }
 
-function getProcessorKey(): string {
-  const key = process.env.BACKGROUND_PROCESSOR_API_KEY;
-  if (!key) {
+// BACKGROUND_PROCESSOR_API_KEY is the Linux processor's; the Windows Outlook
+// worker gets its own in BACKGROUND_PROCESSOR_API_KEYS_EXTRA (comma-separated),
+// so either can be rotated alone.
+export function getProcessorKeys(): string[] {
+  const primary = process.env.BACKGROUND_PROCESSOR_API_KEY;
+  if (!primary) {
     throw new Error('BACKGROUND_PROCESSOR_API_KEY environment variable must be set');
   }
-  return key;
+  const extra = (process.env.BACKGROUND_PROCESSOR_API_KEYS_EXTRA || '').split(',').map(k => k.trim()).filter(Boolean);
+  return [primary, ...extra];
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -65,7 +69,7 @@ export function requireClient(request: NextRequest): AuthResult {
 
 export function requireProcessor(request: NextRequest): AuthResult {
   const key = request.headers.get('X-API-Key');
-  if (!key || !safeEqual(key, getProcessorKey())) {
+  if (!key || !getProcessorKeys().some(known => safeEqual(key, known))) {
     return { ok: false, error: 'Valid processor API key required' };
   }
   return { ok: true, principal: { kind: 'processor' } };

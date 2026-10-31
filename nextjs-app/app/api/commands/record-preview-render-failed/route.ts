@@ -8,7 +8,7 @@ const log = getLogger('api/commands/record-preview-render-failed');
 
 const Schema = z.object({
   emailId: z.string().uuid(),
-  device: z.enum(['iphone', 'android', 'gmail']),
+  device: z.enum(['iphone', 'android', 'gmail', 'outlook']),
   errorMessage: z.string().trim().min(1).max(4000)
 });
 

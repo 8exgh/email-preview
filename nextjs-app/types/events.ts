@@ -1,15 +1,16 @@
 // The render targets. Each submitted email gets one preview per requested
 // device, and each preview moves independently through submitted ->
 // processing -> ready. iphone and android are emulated browsers; gmail sends
-// the email through a real Gmail account and screenshots Gmail's rendering.
-export type Device = 'iphone' | 'android' | 'gmail';
-export const DEVICES: readonly Device[] = ['iphone', 'android', 'gmail'] as const;
-// What a submission gets when it does not say: gmail is opt-in because it
-// needs a configured Gmail account and sends real mail.
+// the email through a real Gmail account and screenshots Gmail's rendering;
+// outlook is rendered by classic Outlook for Windows on a Windows VM.
+export type Device = 'iphone' | 'android' | 'gmail' | 'outlook';
+export const DEVICES: readonly Device[] = ['iphone', 'android', 'gmail', 'outlook'] as const;
+// What a submission gets when it does not say: gmail and outlook are opt-in
+// because they need a configured Gmail account / a Windows VM with Outlook.
 export const DEFAULT_DEVICES: readonly Device[] = ['iphone', 'android'] as const;
 
 export function isDevice(value: unknown): value is Device {
-  return value === 'iphone' || value === 'android' || value === 'gmail';
+  return value === 'iphone' || value === 'android' || value === 'gmail' || value === 'outlook';
 }
 
 export type EventType =

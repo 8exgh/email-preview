@@ -87,12 +87,13 @@ export function listEmails(apiKeyId?: string): ListedEmail[] {
 
 // Todo list for the background processor: every (email, device) that is
 // waiting, or whose previous attempt went stale, and still has attempts left.
-export function getPreviewsToRender(now = Date.now()): RenderTask[] {
+export function getPreviewsToRender(now = Date.now(), onlyDevices?: Device[]): RenderTask[] {
   const tasks: RenderTask[] = [];
   for (const [emailId, events] of groupEventsByAggregate(loadAllEvents())) {
     const state = replayEvents(events);
     if (state.status === 'not-submitted') continue;
     for (const device of state.devices) {
+      if (onlyDevices && !onlyDevices.includes(device)) continue;
       const preview = state.previews[device]!;
       if (isRenderable(preview, now)) {
         tasks.push({ emailId, device, attemptNumber: preview.attempts + 1 });
