@@ -31,5 +31,5 @@ foreach ($version in $versions) {
       New-ItemProperty -Path $root -Name $name -Value $values[$name] -PropertyType DWord -Force | Out-Null
     }
   }
-  Write-Host "Outlook $version: programmatic access trusted for $([Environment]::UserName)"
+  Write-Host "Outlook ${version}: programmatic access trusted for $([Environment]::UserName)"
 }
