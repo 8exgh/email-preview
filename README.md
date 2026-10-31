@@ -158,12 +158,15 @@ The admin signs in at https://email-preview.fusenv.com with an emailed
 - **Submissions**: every email across all keys, per-device status, and the
   rendered previews.
 - **Gmail**: the Gmail account behind `gmail` previews. Enter a dedicated
-  Gmail address and a Google app password (for sending to itself over SMTP),
-  then capture a signed-in browser session on your machine with
-  `cd background-processor && npm run gmail:login` and upload the
-  `gmail-session.json` it writes. The page shows the last successful Gmail
-  preview and the last error; a sign-in error means the session expired and
-  needs re-capturing. Credentials never go through GitHub secrets.
+  Gmail address; a Google app password is optional (with it the test email
+  is sent from the account to itself, without it the system sender delivers
+  to it). Then sign that account in **on Server14's desktop**: run the
+  devops workflow `gmail-login-email-preview.yml`, which opens Chromium on
+  the Server14 screen, and sign in there within 15 minutes. The processor
+  keeps using that profile, so the session is created on and never leaves
+  the residential IP. The page shows the last successful Gmail preview and
+  the last error; a sign-in error means it is time to run the workflow
+  again. A storage-state upload remains as a fallback.
 
 The admin token also works on the client endpoints (status, download, list)
 for any email.
@@ -200,8 +203,10 @@ Sample requests live in `http/` (IntelliJ / VS Code REST client format), and
 Two workers share one todo-list read model and claim only what they can
 render (`/api/queries/previews-to-render?devices=`):
 
-- `background-processor/` (Linux, Docker, Server14): `iphone`, `android`,
-  `gmail`.
+- `background-processor/` (Linux, Server14, native systemd service built
+  from source by the deploy): `iphone`, `android`, `gmail`. Native rather
+  than a container so the Gmail sign-in can happen in a real browser window
+  on Server14's desktop; the service reuses that Chromium profile headless.
 - `windows-processor/` (Windows VM on Server9): `outlook`. It authenticates
   with its own processor key (`BACKGROUND_PROCESSOR_API_KEYS_EXTRA` on the
   backend) and is built from source on the VM by its deploy workflow.
@@ -222,7 +227,8 @@ npm run dev
 ```
 
 If WebKit will not launch on your machine, run the processor in the
-Playwright image instead, which is exactly what production does:
+Playwright image instead (production runs it natively with
+`npx playwright install-deps`, but the image is the quickest local fix):
 
 ```bash
 docker run --rm --network host --ipc=host -v "$PWD/background-processor":/work -w /work \
@@ -259,8 +265,9 @@ image digests to `8exgh/devops`, whose `deploy-email-preview.yml` runs on
 Server14 (the OpenClaw box on a residential connection, runner label
 `openclaw-dc`, so Gmail previews sign in and send from a home IP). Loopback
 port 3121, data in `/opt/email-preview/data`, secrets generated on the first
-deploy into `/opt/email-preview/data/app.env`; the processor uses host
-networking to reach the backend on that port. The same dispatch also runs
+deploy into `/opt/email-preview/data/app.env`. The backend is a container;
+the processor is built from source into `/opt/email-preview/processor` and
+runs as the `email-preview-processor` systemd service. The same dispatch also runs
 `deploy-email-preview-windows.yml`, which builds and restarts the Outlook
 worker on the Server9 Windows VM (runner `server9-email-preview`). The public hostname is served
 by Server14's own Cloudflare tunnel (`configure-email-preview-cloudflare.yml`,

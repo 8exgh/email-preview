@@ -18,10 +18,12 @@ export async function GET(request: NextRequest) {
 
 const Schema = z.object({
   address: z.string().trim().toLowerCase().email(),
-  appPassword: z.string().trim().min(8).max(100)
+  // Optional: without it the processor sends the test email from the system
+  // SMTP sender to this address instead of from the account itself
+  appPassword: z.string().trim().max(100).optional().default('')
 });
 
-// Admin: set or replace the address + app password (session is uploaded separately)
+// Admin: set or replace the address (+ optional app password)
 export async function PUT(request: NextRequest) {
   try {
     const auth = requireAdmin(request);
@@ -29,9 +31,12 @@ export async function PUT(request: NextRequest) {
 
     const validation = Schema.safeParse(await request.json().catch(() => ({})));
     if (!validation.success) {
-      return NextResponse.json({ error: 'A Gmail address and its app password are required' }, { status: 400 });
+      return NextResponse.json({ error: 'A Gmail address is required' }, { status: 400 });
     }
     const { address, appPassword } = validation.data;
+    if (appPassword && appPassword.replace(/ /g, '').length < 8) {
+      return NextResponse.json({ error: 'The app password looks too short; leave it empty to send from the system account instead' }, { status: 400 });
+    }
     saveGmailAccount({ address, appPassword: appPassword.replace(/ /g, '') });
     log.info(`Gmail account set to ${address}`);
     return NextResponse.json(gmailAccountView());

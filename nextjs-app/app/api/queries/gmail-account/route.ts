@@ -15,12 +15,13 @@ export async function GET(request: NextRequest) {
 
     const account = getGmailAccount();
     if (!account) return NextResponse.json({ error: 'Gmail account not configured' }, { status: 404 });
-    if (!account.session_json) return NextResponse.json({ error: 'Gmail browser session not uploaded' }, { status: 404 });
 
+    // session is a fallback: the processor prefers the Chromium profile signed
+    // in on its own host through the gmail-login workflow
     return NextResponse.json({
       address: account.address,
       appPassword: account.app_password,
-      session: JSON.parse(account.session_json)
+      session: account.session_json ? JSON.parse(account.session_json) : null
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error: any) {
     log.error('Gmail account query error:', error);

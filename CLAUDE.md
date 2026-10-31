@@ -13,7 +13,10 @@ Server14 (runner `openclaw-dc`, residential IP) as https://email-preview.fusenv.
   (`lib/db/event-store.ts`, SQLite), system db (`lib/db/system.ts`: API keys,
   sign-in codes), auth guards (`lib/auth/middleware.ts`).
 - `background-processor/` polls the backend, renders with Playwright
-  (`src/render`), reports back through command endpoints.
+  (`src/render`), reports back through command endpoints. In production it
+  is a native systemd service on Server14 (not a container) so the Gmail
+  profile is a real desktop browser profile; `src/scripts/gmail-login.ts
+  --profile` is what the desktop sign-in runs.
 - `windows-processor/` the Outlook worker for the Windows VM: Node loop +
   `scripts/render-outlook.ps1` (Outlook COM, PrintWindow). `zip-site.ts`
   and `build-message.ts` are deliberate copies of the Linux processor's;

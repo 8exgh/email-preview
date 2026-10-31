@@ -8,6 +8,7 @@ export function gmailAccountView() {
   return {
     configured: true as const,
     address: account.address,
+    hasAppPassword: Boolean(account.app_password),
     hasSession: Boolean(account.session_json),
     sessionUploadedAt: account.session_uploaded_at,
     updatedAt: account.updated_at,

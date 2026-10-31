@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import nodemailer from 'nodemailer';
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import type { ZipSite } from '../render/zip-site.js';
@@ -11,7 +13,20 @@ import { buildGmailMessage, newPreviewToken, subjectFor } from './build-message.
 export interface GmailAccount {
   address: string;
   appPassword: string;
-  session: unknown;    // Playwright storageState
+  session: unknown | null;   // Playwright storageState uploaded by the admin (fallback)
+}
+
+// Preferred: a persistent Chromium profile on the server, signed in through
+// the gmail-login container on the same host/IP. Falls back to the uploaded
+// storageState when the profile has never been signed in.
+export function gmailProfileDir(): string | null {
+  const dir = process.env.GMAIL_PROFILE_DIR;
+  if (!dir) return null;
+  try {
+    return fs.existsSync(path.join(dir, 'Default', 'Cookies')) ? dir : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface GmailPreviewResult {
@@ -35,18 +50,33 @@ export interface GmailPreviewOptions {
   browser?: Browser;          // for tests
 }
 
+// The test email only has to ARRIVE in the preview account. It is sent from
+// that account when it has an app password; otherwise from the system SMTP
+// sender (SMTP_USER / SMTP_PASSWORD, the 8examples Gmail in production).
+export function pickSender(account: GmailAccount): { host: string; port: number; user: string; pass: string } {
+  const appPassword = (account.appPassword || '').replace(/ /g, '');
+  if (appPassword) return { host: 'smtp.gmail.com', port: 465, user: account.address, pass: appPassword };
+  const user = process.env.SMTP_USER;
+  const pass = (process.env.SMTP_PASSWORD || '').replace(/ /g, '');
+  if (!user || !pass) {
+    throw new Error('The Gmail account has no app password and no SMTP_USER/SMTP_PASSWORD fallback sender is configured');
+  }
+  return { host: process.env.SMTP_HOST || 'smtp.gmail.com', port: parseInt(process.env.SMTP_PORT || '465', 10), user, pass };
+}
+
 export async function sendToSelf(account: GmailAccount, site: ZipSite, fileName: string, token: string): Promise<void> {
   const message = buildGmailMessage(site);
+  const sender = pickSender(account);
   const transport = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    auth: { user: account.address, pass: account.appPassword.replace(/ /g, '') },
+    host: sender.host,
+    port: sender.port,
+    secure: sender.port === 465,
+    auth: { user: sender.user, pass: sender.pass },
     connectionTimeout: 15_000,
     socketTimeout: 30_000
   });
   await transport.sendMail({
-    from: account.address,
+    from: sender.user,
     to: account.address,
     subject: subjectFor(token, fileName),
     html: message.html,
@@ -86,7 +116,7 @@ async function openMessage(page: Page, token: string, searchTimeoutMs: number): 
     attempt++;
     await page.goto(`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(token)}`, { waitUntil: 'domcontentloaded' });
     if (looksLikeSignIn(page)) {
-      throw new GmailSessionError('Gmail asked to sign in: the saved browser session has expired; capture and upload a new one');
+      throw new GmailSessionError('Gmail asked to sign in: the server profile/session has expired; run the gmail-login workflow again');
     }
     // Conversation rows carry the subject; the token is in the subject
     const row = page.locator(`tr.zA:has-text("${token}")`).first();
@@ -98,7 +128,7 @@ async function openMessage(page: Page, token: string, searchTimeoutMs: number): 
       return;
     } catch {
       if (looksLikeSignIn(page)) {
-        throw new GmailSessionError('Gmail asked to sign in: the saved browser session has expired; capture and upload a new one');
+        throw new GmailSessionError('Gmail asked to sign in: the server profile/session has expired; run the gmail-login workflow again');
       }
       // not delivered/indexed yet; wait and search again
       await page.waitForTimeout(Math.min(5_000, Math.max(0, deadline - Date.now())));
@@ -119,17 +149,34 @@ export async function renderGmailPreview(
   const token = newPreviewToken();
   await sendToSelf(account, site, fileName, token);
 
-  const browser = await getBrowser(options.browser);
+  const profileDir = gmailProfileDir();
+  if (!profileDir && !account.session) {
+    throw new GmailSessionError('No Gmail sign-in on this server (run the gmail-login workflow) and no uploaded session');
+  }
+
   let context: BrowserContext | null = null;
   try {
-    context = await browser.newContext({
-      storageState: account.session as any,
-      viewport: { width: GMAIL_VIEWPORT.width, height: GMAIL_VIEWPORT.height },
-      deviceScaleFactor: GMAIL_VIEWPORT.deviceScaleFactor,
-      locale: 'en-US',
-      colorScheme: 'light'
-    });
-    const page = await context.newPage();
+    if (profileDir) {
+      context = await chromium.launchPersistentContext(profileDir, {
+        headless: true,
+        viewport: { width: GMAIL_VIEWPORT.width, height: GMAIL_VIEWPORT.height },
+        deviceScaleFactor: GMAIL_VIEWPORT.deviceScaleFactor,
+        locale: 'en-US',
+        colorScheme: 'light',
+        args: ['--disable-blink-features=AutomationControlled', '--password-store=basic'],
+        ignoreDefaultArgs: ['--enable-automation']
+      });
+    } else {
+      const browser = await getBrowser(options.browser);
+      context = await browser.newContext({
+        storageState: account.session as any,
+        viewport: { width: GMAIL_VIEWPORT.width, height: GMAIL_VIEWPORT.height },
+        deviceScaleFactor: GMAIL_VIEWPORT.deviceScaleFactor,
+        locale: 'en-US',
+        colorScheme: 'light'
+      });
+    }
+    const page = profileDir ? (context.pages()[0] || (await context.newPage())) : await context.newPage();
     page.setDefaultTimeout(30_000);
 
     await openMessage(page, token, searchTimeoutMs);
@@ -152,6 +199,8 @@ export async function renderGmailPreview(
 
     return { png: Buffer.from(png), width, height, engine: 'gmail-web', token };
   } finally {
+    // Persistent contexts must close so the profile's cookie database is
+    // flushed and unlocked for the next render.
     await context?.close().catch(() => undefined);
   }
 }

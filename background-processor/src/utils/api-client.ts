@@ -113,7 +113,7 @@ export async function recordPreviewRenderFailed(emailId: string, device: Device,
 export interface GmailAccountResponse {
   address: string;
   appPassword: string;
-  session: unknown;
+  session: unknown | null;
 }
 
 export class GmailNotConfigured extends Error {

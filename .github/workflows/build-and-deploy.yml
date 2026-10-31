@@ -1,6 +1,7 @@
-# Test -> build both images -> push to ghcr.io -> ask the devops repo to deploy.
-# The dispatch carries immutable image digests plus the commit they were built
-# from; in devops, deploy-email-preview.yml (Server14, Linux containers) and
+# Test -> build the backend image -> push to ghcr.io -> ask the devops repo to
+# deploy. The dispatch carries the immutable backend image digest plus the
+# commit; in devops, deploy-email-preview.yml (Server14: backend container +
+# processor built from source as a native service) and
 # deploy-email-preview-windows.yml (Server9 Windows VM, Outlook worker built
 # from source) both listen for repository_dispatch type "email-preview-deploy".
 # The only secret this repo needs is DEPLOY_TOKEN (a PAT that can dispatch to
@@ -23,7 +24,6 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/email-preview-backend
-  PROCESSOR_IMAGE: ghcr.io/${{ github.repository_owner }}/email-preview-processor
 
 jobs:
   test:
@@ -70,7 +70,6 @@ jobs:
       packages: write
     outputs:
       backend: ${{ env.BACKEND_IMAGE }}@${{ steps.backend.outputs.digest }}
-      processor: ${{ env.PROCESSOR_IMAGE }}@${{ steps.processor.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -94,18 +93,6 @@ jobs:
             BUILD_TIME=${{ steps.buildinfo.outputs.time }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
-      - uses: docker/build-push-action@v6
-        id: processor
-        with:
-          context: ./background-processor
-          file: ./background-processor/Dockerfile
-          push: true
-          tags: ${{ env.PROCESSOR_IMAGE }}:${{ github.sha }},${{ env.PROCESSOR_IMAGE }}:latest
-          build-args: |
-            GIT_COMMIT=${{ github.sha }}
-            BUILD_TIME=${{ steps.buildinfo.outputs.time }}
-          cache-from: type=gha,scope=processor
-          cache-to: type=gha,mode=max,scope=processor
 
   deploy:
     needs: images
@@ -115,11 +102,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
           BACKEND_IMAGE_REF: ${{ needs.images.outputs.backend }}
-          PROCESSOR_IMAGE_REF: ${{ needs.images.outputs.processor }}
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN"
-          jq -n --arg backend "$BACKEND_IMAGE_REF" --arg processor "$PROCESSOR_IMAGE_REF" --arg commit "$SOURCE_COMMIT" \
-            '{event_type:"email-preview-deploy",client_payload:{backend_image:$backend,processor_image:$processor,commit:$commit}}' \
+          jq -n --arg backend "$BACKEND_IMAGE_REF" --arg commit "$SOURCE_COMMIT" \
+            '{event_type:"email-preview-deploy",client_payload:{backend_image:$backend,commit:$commit}}' \
             | gh api repos/${{ github.repository_owner }}/devops/dispatches --method POST --input -
