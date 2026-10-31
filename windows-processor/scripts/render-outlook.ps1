@@ -28,6 +28,9 @@ param(
   [int]$TimeoutSeconds = 180,
   [int]$WindowWidth = 1366,
   [int]$WindowHeight = 900,
+  # The window is grown to fit the whole message (PrintWindow renders parts
+  # of a window that lie off the physical screen), up to this height.
+  [int]$MaxWindowHeight = 6000,
   [string]$Profile = $(if ($env:OUTLOOK_PROFILE) { $env:OUTLOOK_PROFILE } else { 'EmailPreview' }),
   [switch]$Check
 )
@@ -54,8 +57,31 @@ public static class EpWin32 {
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern bool GetScrollInfo(IntPtr hWnd, int nBar, ref SCROLLINFO lpsi);
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
+  public static List<IntPtr> FindChildrenByClass(IntPtr parent, string className) {
+    var found = new List<IntPtr>();
+    EnumChildWindows(parent, delegate(IntPtr h, IntPtr l) {
+      var sb = new StringBuilder(256);
+      GetClassName(h, sb, 256);
+      if (sb.ToString() == className) found.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  // Total scrollable height of a window in pixels, from its vertical scroll
+  // bar: (range / page) x visible height. 0 when it does not scroll.
+  public static int ScrollableHeight(IntPtr hWnd, int visibleHeight) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x17; // SIF_ALL
+    if (!GetScrollInfo(hWnd, 1, ref si) || si.nPage == 0) return 0;          // SB_VERT
+    int range = si.nMax - si.nMin + 1;
+    if (range <= (int)si.nPage) return 0;
+    return (int)Math.Ceiling(visibleHeight * (double)range / si.nPage);
+  }
   public static List<IntPtr> FindByTitle(string needle) {
     var found = new List<IntPtr>();
     EnumWindows(delegate(IntPtr h, IntPtr l) {
@@ -232,6 +258,47 @@ try {
   [void][EpWin32]::SetForegroundWindow($hwnd)
   Start-Sleep -Seconds 3   # let Word lay out the body and load inline images
 
+  # Grow the window until the whole message is visible (no scrolling in the
+  # Word body), so the capture is the full email rather than one screenful.
+  $contentHeight = 0
+  $finalHeight = $WindowHeight
+  try {
+    $bodies = [EpWin32]::FindChildrenByClass($hwnd, '_WwG')   # Word's document view inside the inspector
+    Log "Word body windows found: $($bodies.Count)"
+    if ($bodies.Count -gt 0) {
+      $body = $bodies[0]
+      $brect = New-Object EpWin32+RECT
+      [void][EpWin32]::GetWindowRect($body, [ref]$brect)
+      $bodyVisible = $brect.Bottom - $brect.Top
+      $scrollable = [EpWin32]::ScrollableHeight($body, $bodyVisible)
+      $wordHeight = 0
+      try {
+        $wdoc = $inspector.WordEditor
+        $wordHeight = [int][Math]::Ceiling([double]$wdoc.Content.Information(6) * 96.0 / 72.0)   # wdVerticalPositionRelativeToPage, points -> px
+      } catch { $wordHeight = 0 }
+      Log "body visible ${bodyVisible}px, scrollbar says ${scrollable}px, Word says ${wordHeight}px"
+      $contentHeight = [Math]::Max($scrollable, $wordHeight)
+      if ($contentHeight -gt $bodyVisible) {
+        $chrome = $WindowHeight - $bodyVisible
+        $finalHeight = [Math]::Min($MaxWindowHeight, $contentHeight + $chrome + 24)
+        [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+        Start-Sleep -Milliseconds 1500
+        # Second pass: Word may reflow slightly at the new height
+        [void][EpWin32]::GetWindowRect($body, [ref]$brect)
+        $bodyVisible2 = $brect.Bottom - $brect.Top
+        $scrollable2 = [EpWin32]::ScrollableHeight($body, $bodyVisible2)
+        if ($scrollable2 -gt $bodyVisible2 -and $finalHeight -lt $MaxWindowHeight) {
+          $finalHeight = [Math]::Min($MaxWindowHeight, $finalHeight + ($scrollable2 - $bodyVisible2) + 24)
+          [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+          Start-Sleep -Milliseconds 1200
+        }
+        Log "window grown to ${WindowWidth}x${finalHeight} for a ${contentHeight}px body"
+      }
+    }
+  } catch {
+    Log "Could not measure the message height ($($_.Exception.Message)); capturing the window as is"
+  }
+
   $size = Capture-Window $hwnd $Out
   Log "Captured $($size.width)x$($size.height) to $Out"
 
@@ -245,7 +312,7 @@ try {
     } catch { }
   }
 
-  Emit @{ ok = $true; width = $size.width; height = $size.height; mode = $effectiveMode; outlookVersion = [string]$outlook.Version; token = $token }
+  Emit @{ ok = $true; width = $size.width; height = $size.height; mode = $effectiveMode; outlookVersion = [string]$outlook.Version; token = $token; contentHeight = $contentHeight }
   exit 0
 } catch {
   if ($inspector) { try { $inspector.Close(1) } catch { } }

@@ -20,9 +20,12 @@ or `record-preview-render-failed`.
      the reading view a recipient gets.
    - **compose** (no account, or `OUTLOOK_MODE=compose`): opens the unsent
      message's window. Same Word engine, but with the compose chrome.
-3. The Outlook window is sized to `OUTLOOK_WINDOW_WIDTH x OUTLOOK_WINDOW_HEIGHT`
-   (1366x900) and captured with `PrintWindow` to PNG. The message is deleted
-   afterwards.
+3. The Outlook window starts at `OUTLOOK_WINDOW_WIDTH x OUTLOOK_WINDOW_HEIGHT`
+   (1366x900), then grows until the whole message fits without scrolling
+   (measured from Word's scroll bar and document position; capped at
+   `OUTLOOK_MAX_WINDOW_HEIGHT`, 6000) and is captured with `PrintWindow`,
+   which renders the parts of the window that lie off the physical screen.
+   The message is deleted afterwards.
 
 ## Requirements on the VM
 

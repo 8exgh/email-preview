@@ -126,10 +126,11 @@ export async function renderOutlook(zip: Buffer, htmlEntry: string, fileName: st
       '-Mode', mode,
       '-TimeoutSeconds', String(timeoutSeconds),
       '-WindowWidth', String(options.windowWidth ?? parseInt(process.env.OUTLOOK_WINDOW_WIDTH || '1366', 10)),
-      '-WindowHeight', String(options.windowHeight ?? parseInt(process.env.OUTLOOK_WINDOW_HEIGHT || '900', 10))
+      '-WindowHeight', String(options.windowHeight ?? parseInt(process.env.OUTLOOK_WINDOW_HEIGHT || '900', 10)),
+      '-MaxWindowHeight', String(parseInt(process.env.OUTLOOK_MAX_WINDOW_HEIGHT || '6000', 10))
     ];
     const run = await runPowerShell(args, (timeoutSeconds + 90) * 1000);
-    if (run.stderr.trim()) console.error(`[Outlook] ${run.stderr.trim().split(/\r?\n/).slice(-8).join(' | ')}`);
+    if (run.stderr.trim()) console.error(`[Outlook] ${run.stderr.trim().split(/\r?\n/).slice(-12).join(' | ')}`);
     if (run.code !== 0) {
       throw new Error(`render-outlook.ps1 exited with ${run.code}: ${(run.stderr || run.stdout).trim().split(/\r?\n/).slice(-3).join(' | ')}`);
     }
