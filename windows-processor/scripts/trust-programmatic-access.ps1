@@ -6,6 +6,9 @@
   2 = automatically approve) for every installed Office version. Only
   appropriate on a VM dedicated to rendering previews. Idempotent.
 #>
+param(
+  [string]$Profile = $(if ($env:OUTLOOK_PROFILE) { $env:OUTLOOK_PROFILE } else { 'EmailPreview' })
+)
 $ErrorActionPreference = 'Stop'
 $values = @{
   AdminSecurityMode                   = 3
@@ -32,4 +35,10 @@ foreach ($version in $versions) {
     }
   }
   Write-Host "Outlook ${version}: programmatic access trusted for $([Environment]::UserName)"
+  # Make the rendering profile the default so a COM-started Outlook never stops at "Choose Profile"
+  $profilesKey = "HKCU:\Software\Microsoft\Office\$version\Outlook\Profiles\$Profile"
+  if (Test-Path $profilesKey) {
+    New-ItemProperty -Path "HKCU:\Software\Microsoft\Office\$version\Outlook" -Name DefaultProfile -Value $Profile -PropertyType String -Force | Out-Null
+    Write-Host "Outlook ${version}: default profile set to $Profile"
+  }
 }

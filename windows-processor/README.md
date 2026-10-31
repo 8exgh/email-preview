@@ -27,7 +27,10 @@ or `record-preview-render-failed`.
 ## Requirements on the VM
 
 - Windows 10/11 with **classic Outlook** installed and a profile set up (open
-  Outlook once by hand). An account is needed for the `send` mode.
+  Outlook once by hand). The worker starts Outlook itself with
+  `/profile <OUTLOOK_PROFILE>` (default `EmailPreview`) when it is not
+  running, so it never waits on the "Choose Profile" prompt. An account is
+  needed for the `send` mode.
 - Node.js 20+ (the deploy installs it with winget if missing).
 - An **interactive desktop session**: Outlook windows must exist on a screen.
   The GitHub runner must run as a logged-in process (`run.cmd`), not as a

@@ -152,7 +152,7 @@ export async function renderOutlook(zip: Buffer, htmlEntry: string, fileName: st
 
 // Used by the deploy workflow: is Outlook automatable from this session?
 export async function checkOutlook(): Promise<any> {
-  const run = await runPowerShell(['-Check'], 60_000);
+  const run = await runPowerShell(['-Check'], 150_000); // may have to start Outlook
   if (run.code !== 0) throw new Error(`Outlook check failed: ${(run.stderr || run.stdout).trim().slice(-500)}`);
   return parseScriptResult(run.stdout);
 }

@@ -28,6 +28,7 @@ param(
   [int]$TimeoutSeconds = 180,
   [int]$WindowWidth = 1366,
   [int]$WindowHeight = 900,
+  [string]$Profile = $(if ($env:OUTLOOK_PROFILE) { $env:OUTLOOK_PROFILE } else { 'EmailPreview' }),
   [switch]$Check
 )
 
@@ -105,7 +106,30 @@ function Find-InspectorWindow([string]$needle, [int]$waitSeconds) {
   throw "No Outlook window with '$needle' in its title appeared within ${waitSeconds}s"
 }
 
+# Starting Outlook through COM alone can leave it on the "Choose Profile"
+# prompt. Start it ourselves with the profile, wait for its main window, then
+# attach to that running instance.
+function Ensure-OutlookRunning([string]$profileName, [int]$waitSeconds = 120) {
+  if (-not (Get-Process OUTLOOK -ErrorAction SilentlyContinue)) {
+    $exe = $null
+    try { $exe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE' -ErrorAction Stop).'(default)' } catch { }
+    if (-not $exe) { $exe = 'OUTLOOK.EXE' }
+    $arguments = @()
+    if ($profileName) { $arguments = @('/profile', "`"$profileName`"") }
+    Log "Starting Outlook ($exe $arguments)"
+    if ($arguments.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList $arguments | Out-Null } else { Start-Process -FilePath $exe | Out-Null }
+  }
+  $deadline = (Get-Date).AddSeconds($waitSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (([EpWin32]::FindByTitle(' - Outlook')).Count -gt 0) { return }
+    if (([EpWin32]::FindByTitle('Choose Profile')).Count -gt 0) { throw "Outlook is asking to choose a profile; set a default profile or pass the right -Profile (currently '$profileName')" }
+    Start-Sleep -Seconds 2
+  }
+  throw "Outlook's main window did not appear within ${waitSeconds}s (profile '$profileName')"
+}
+
 function Get-Outlook {
+  Ensure-OutlookRunning $Profile
   try {
     return New-Object -ComObject Outlook.Application
   } catch {
@@ -135,6 +159,7 @@ if ($Check) {
       interactive = $info.interactive
       user = $info.user
       defaultMode = $(if ($address) { 'send' } else { 'compose' })
+      profile = $Profile
     }
     exit 0
   } catch {
