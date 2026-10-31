@@ -11,8 +11,14 @@ export const SUPPORTED_DEVICES: readonly Device[] = ['iphone', 'android', 'gmail
 export type Engine = 'webkit' | 'chromium';
 
 // gmail is not an emulated device: see ../gmail/gmail-preview.ts. It renders
-// in a desktop Chromium window at this size.
-export const GMAIL_VIEWPORT = { width: 1280, height: 900, deviceScaleFactor: 2 };
+// in a desktop Chromium window at this size. Gmail's message pane scrolls
+// inside the viewport rather than growing the page, so the viewport is tall
+// enough for a long email to be fully visible in one capture.
+export const GMAIL_VIEWPORT = {
+  width: parseInt(process.env.GMAIL_VIEWPORT_WIDTH || '1280', 10),
+  height: parseInt(process.env.GMAIL_VIEWPORT_HEIGHT || '3200', 10),
+  deviceScaleFactor: 2
+};
 
 export interface DeviceProfile {
   device: Device;

@@ -14,6 +14,12 @@ describe('device profiles', () => {
     }
   });
 
+  it('gives Gmail a tall desktop viewport so the message pane is not clipped', async () => {
+    const { GMAIL_VIEWPORT } = await import('../src/render/devices.js');
+    expect(GMAIL_VIEWPORT.width).toBe(1280);
+    expect(GMAIL_VIEWPORT.height).toBeGreaterThanOrEqual(3000);
+  });
+
   it('recognizes only the two devices', () => {
     expect(isDevice('iphone')).toBe(true);
     expect(isDevice('android')).toBe(true);
