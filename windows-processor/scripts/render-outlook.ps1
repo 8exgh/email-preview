@@ -60,6 +60,7 @@ public static class EpWin32 {
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc callback, IntPtr lParam);
   [DllImport("user32.dll")] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern bool GetScrollInfo(IntPtr hWnd, int nBar, ref SCROLLINFO lpsi);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
@@ -120,6 +121,57 @@ function Capture-Window([IntPtr]$hwnd, [string]$path) {
   $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
   $bmp.Dispose()
   return @{ width = $w; height = $h }
+}
+
+function Capture-Bitmap([IntPtr]$hwnd) {
+  $rect = New-Object EpWin32+RECT
+  [void][EpWin32]::GetWindowRect($hwnd, [ref]$rect)
+  $w = $rect.Right - $rect.Left
+  $h = $rect.Bottom - $rect.Top
+  if ($w -le 0 -or $h -le 0) { throw "window has no size ($w x $h)" }
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $hdc = $g.GetHdc()
+  try { [void][EpWin32]::PrintWindow($hwnd, $hdc, 2) } finally { $g.ReleaseHdc($hdc); $g.Dispose() }
+  return $bmp
+}
+
+function Bitmap-Hash([System.Drawing.Bitmap]$bmp) {
+  $ms = New-Object System.IO.MemoryStream
+  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp)
+  $md5 = [System.Security.Cryptography.MD5]::Create()
+  $hash = [BitConverter]::ToString($md5.ComputeHash($ms.ToArray()))
+  $ms.Dispose()
+  return $hash
+}
+
+# Does the Word body still scroll? Scroll to the bottom with a window message
+# and compare pixels; identical means everything is already visible.
+function Body-Scrolls([IntPtr]$body) {
+  $before = Capture-Bitmap $body
+  $a = Bitmap-Hash $before; $before.Dispose()
+  [void][EpWin32]::SendMessage($body, 0x115, [IntPtr]7, [IntPtr]::Zero)   # WM_VSCROLL, SB_BOTTOM
+  Start-Sleep -Milliseconds 350
+  $after = Capture-Bitmap $body
+  $b = Bitmap-Hash $after; $after.Dispose()
+  [void][EpWin32]::SendMessage($body, 0x115, [IntPtr]6, [IntPtr]::Zero)   # SB_TOP
+  Start-Sleep -Milliseconds 250
+  return ($a -ne $b)
+}
+
+# Last row inside [top, bottom) of the bitmap that differs from the bottom
+# row (the body background), sampling every 3rd pixel across [left, right).
+function Last-ContentRow([System.Drawing.Bitmap]$bmp, [int]$left, [int]$top, [int]$right, [int]$bottom) {
+  $bottom = [Math]::Min($bottom, $bmp.Height) - 1
+  $right = [Math]::Min($right, $bmp.Width)
+  $bg = $bmp.GetPixel([Math]::Min($left + 5, $right - 1), $bottom)
+  for ($y = $bottom; $y -gt $top; $y--) {
+    for ($x = $left + 2; $x -lt $right; $x += 3) {
+      $px = $bmp.GetPixel($x, $y)
+      if ([Math]::Abs($px.R - $bg.R) + [Math]::Abs($px.G - $bg.G) + [Math]::Abs($px.B - $bg.B) -gt 24) { return $y }
+    }
+  }
+  return $top
 }
 
 function Find-InspectorWindow([string]$needle, [int]$waitSeconds) {
@@ -260,75 +312,51 @@ try {
 
   # Grow the window until the whole message is visible (no scrolling in the
   # Word body), so the capture is the full email rather than one screenful.
-  # Word's scroll bar is not a Win32 one and page positions mean nothing in
-  # web layout, so the test is behavioural: ask Word to scroll to the end; if
-  # it moved, the window is still too short.
+  # Word's object model is not reliably reachable from here, so the test is
+  # behavioural: scroll the body window to its end and see whether the pixels
+  # change. Afterwards the blank space under the content is trimmed.
   $contentHeight = 0
   $finalHeight = $WindowHeight
+  $bodyRel = $null
   try {
-    $wdoc = $inspector.WordEditor
-    $wwin = $wdoc.ActiveWindow
     $bodies = [EpWin32]::FindChildrenByClass($hwnd, '_WwG')
-    $bodyVisible = 0
-    if ($bodies.Count -gt 0) {
-      $brect = New-Object EpWin32+RECT
-      [void][EpWin32]::GetWindowRect($bodies[0], [ref]$brect)
-      $bodyVisible = $brect.Bottom - $brect.Top
-    }
-    $chrome = [Math]::Max(0, $WindowHeight - $bodyVisible)
-
-    # Fast estimate: the on-screen extent of the whole document range
-    $gl = 0; $gt = 0; $gw = 0; $gh = 0
-    try { $wwin.GetPoint([ref]$gl, [ref]$gt, [ref]$gw, [ref]$gh, $wdoc.Content) } catch { }
-    Log "body visible ${bodyVisible}px, chrome ${chrome}px, GetPoint says ${gw}x${gh} at y=${gt}"
-    if ($gh -gt $bodyVisible -and $gh -lt 20000) {
-      $finalHeight = [Math]::Min($MaxWindowHeight, $gh + $chrome + 24)
+    if ($bodies.Count -eq 0) { throw 'no Word body window (_WwG) in the inspector' }
+    $body = $bodies[0]
+    $rounds = 0
+    while ((Body-Scrolls $body) -and $finalHeight -lt $MaxWindowHeight -and $rounds -lt 12) {
+      $rounds++
+      $finalHeight = [Math]::Min($MaxWindowHeight, [int]($finalHeight + [Math]::Max(500, $finalHeight * 0.75)))
       [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
       Start-Sleep -Milliseconds 900
+      Log "body still scrolls; window now ${WindowWidth}x${finalHeight}"
     }
-
-    $scrolls = {
-      $wwin.VerticalPercentScrolled = 100
-      Start-Sleep -Milliseconds 250
-      $p = [int]$wwin.VerticalPercentScrolled
-      $wwin.VerticalPercentScrolled = 0
-      Start-Sleep -Milliseconds 150
-      return ($p -gt 0)
-    }
-    $rounds = 0
-    while ((& $scrolls) -and $finalHeight -lt $MaxWindowHeight -and $rounds -lt 12) {
-      $rounds++
-      $finalHeight = [Math]::Min($MaxWindowHeight, [int]($finalHeight + [Math]::Max(400, $finalHeight * 0.6)))
-      [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
-      Start-Sleep -Milliseconds 800
-      Log "still scrolls; window now ${WindowWidth}x${finalHeight}"
-    }
-    # Shrink back towards the content so the capture has little blank space:
-    # take the extent of the last paragraph once everything is visible.
-    try {
-      $wwin.VerticalPercentScrolled = 0
-      $el = 0; $et = 0; $ew = 0; $eh = 0
-      $last = $wdoc.Paragraphs.Last.Range
-      $wwin.GetPoint([ref]$el, [ref]$et, [ref]$ew, [ref]$eh, $last)
-      $wrect = New-Object EpWin32+RECT
-      [void][EpWin32]::GetWindowRect($hwnd, [ref]$wrect)
-      $bottomInWindow = ($et + $eh) - $wrect.Top
-      Log "last paragraph ends ${bottomInWindow}px into the window (window ${finalHeight}px)"
-      if ($bottomInWindow -gt 200 -and $bottomInWindow + 40 -lt $finalHeight) {
-        $finalHeight = [int]($bottomInWindow + 40)
-        [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
-        Start-Sleep -Milliseconds 700
-        if (& $scrolls) { $finalHeight = [Math]::Min($MaxWindowHeight, $finalHeight + 120); [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true); Start-Sleep -Milliseconds 700 }
-      }
-      $contentHeight = [Math]::Max(0, $finalHeight - $chrome)
-    } catch { Log "Could not trim ($($_.Exception.Message))" }
-    $wwin.VerticalPercentScrolled = 0
-    Log "window ${WindowWidth}x${finalHeight} after $rounds growth round(s)"
+    $wrect = New-Object EpWin32+RECT; [void][EpWin32]::GetWindowRect($hwnd, [ref]$wrect)
+    $brect = New-Object EpWin32+RECT; [void][EpWin32]::GetWindowRect($body, [ref]$brect)
+    $bodyRel = @{ left = $brect.Left - $wrect.Left; top = $brect.Top - $wrect.Top; right = $brect.Right - $wrect.Left; bottom = $brect.Bottom - $wrect.Top }
+    Log "window ${WindowWidth}x${finalHeight} after $rounds growth round(s); body at y=$($bodyRel.top)..$($bodyRel.bottom)"
   } catch {
     Log "Could not measure the message height ($($_.Exception.Message)); capturing the window as is"
   }
 
-  $size = Capture-Window $hwnd $Out
+  $full = Capture-Bitmap $hwnd
+  $cropHeight = $full.Height
+  if ($bodyRel -ne $null -and $finalHeight -gt $WindowHeight) {
+    try {
+      $lastRow = Last-ContentRow $full $bodyRel.left ($bodyRel.top + 10) $bodyRel.right $bodyRel.bottom
+      $cropHeight = [Math]::Max($WindowHeight, [Math]::Min($full.Height, $lastRow + 40))
+      $contentHeight = [Math]::Max(0, $lastRow - $bodyRel.top)
+      Log "last content row $lastRow; cropping to ${cropHeight}px (content ~${contentHeight}px)"
+    } catch { Log "Could not trim ($($_.Exception.Message))" }
+  }
+  if ($cropHeight -lt $full.Height) {
+    $cropped = $full.Clone((New-Object System.Drawing.Rectangle 0, 0, $full.Width, $cropHeight), $full.PixelFormat)
+    $cropped.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+    $cropped.Dispose()
+  } else {
+    $full.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+  }
+  $size = @{ width = $full.Width; height = $cropHeight }
+  $full.Dispose()
   Log "Captured $($size.width)x$($size.height) to $Out"
 
   try { $inspector.Close(1) } catch { }   # olDiscard
