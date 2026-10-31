@@ -260,41 +260,70 @@ try {
 
   # Grow the window until the whole message is visible (no scrolling in the
   # Word body), so the capture is the full email rather than one screenful.
+  # Word's scroll bar is not a Win32 one and page positions mean nothing in
+  # web layout, so the test is behavioural: ask Word to scroll to the end; if
+  # it moved, the window is still too short.
   $contentHeight = 0
   $finalHeight = $WindowHeight
   try {
-    $bodies = [EpWin32]::FindChildrenByClass($hwnd, '_WwG')   # Word's document view inside the inspector
-    Log "Word body windows found: $($bodies.Count)"
+    $wdoc = $inspector.WordEditor
+    $wwin = $wdoc.ActiveWindow
+    $bodies = [EpWin32]::FindChildrenByClass($hwnd, '_WwG')
+    $bodyVisible = 0
     if ($bodies.Count -gt 0) {
-      $body = $bodies[0]
       $brect = New-Object EpWin32+RECT
-      [void][EpWin32]::GetWindowRect($body, [ref]$brect)
+      [void][EpWin32]::GetWindowRect($bodies[0], [ref]$brect)
       $bodyVisible = $brect.Bottom - $brect.Top
-      $scrollable = [EpWin32]::ScrollableHeight($body, $bodyVisible)
-      $wordHeight = 0
-      try {
-        $wdoc = $inspector.WordEditor
-        $wordHeight = [int][Math]::Ceiling([double]$wdoc.Content.Information(6) * 96.0 / 72.0)   # wdVerticalPositionRelativeToPage, points -> px
-      } catch { $wordHeight = 0 }
-      Log "body visible ${bodyVisible}px, scrollbar says ${scrollable}px, Word says ${wordHeight}px"
-      $contentHeight = [Math]::Max($scrollable, $wordHeight)
-      if ($contentHeight -gt $bodyVisible) {
-        $chrome = $WindowHeight - $bodyVisible
-        $finalHeight = [Math]::Min($MaxWindowHeight, $contentHeight + $chrome + 24)
-        [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
-        Start-Sleep -Milliseconds 1500
-        # Second pass: Word may reflow slightly at the new height
-        [void][EpWin32]::GetWindowRect($body, [ref]$brect)
-        $bodyVisible2 = $brect.Bottom - $brect.Top
-        $scrollable2 = [EpWin32]::ScrollableHeight($body, $bodyVisible2)
-        if ($scrollable2 -gt $bodyVisible2 -and $finalHeight -lt $MaxWindowHeight) {
-          $finalHeight = [Math]::Min($MaxWindowHeight, $finalHeight + ($scrollable2 - $bodyVisible2) + 24)
-          [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
-          Start-Sleep -Milliseconds 1200
-        }
-        Log "window grown to ${WindowWidth}x${finalHeight} for a ${contentHeight}px body"
-      }
     }
+    $chrome = [Math]::Max(0, $WindowHeight - $bodyVisible)
+
+    # Fast estimate: the on-screen extent of the whole document range
+    $gl = 0; $gt = 0; $gw = 0; $gh = 0
+    try { $wwin.GetPoint([ref]$gl, [ref]$gt, [ref]$gw, [ref]$gh, $wdoc.Content) } catch { }
+    Log "body visible ${bodyVisible}px, chrome ${chrome}px, GetPoint says ${gw}x${gh} at y=${gt}"
+    if ($gh -gt $bodyVisible -and $gh -lt 20000) {
+      $finalHeight = [Math]::Min($MaxWindowHeight, $gh + $chrome + 24)
+      [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+      Start-Sleep -Milliseconds 900
+    }
+
+    $scrolls = {
+      $wwin.VerticalPercentScrolled = 100
+      Start-Sleep -Milliseconds 250
+      $p = [int]$wwin.VerticalPercentScrolled
+      $wwin.VerticalPercentScrolled = 0
+      Start-Sleep -Milliseconds 150
+      return ($p -gt 0)
+    }
+    $rounds = 0
+    while ((& $scrolls) -and $finalHeight -lt $MaxWindowHeight -and $rounds -lt 12) {
+      $rounds++
+      $finalHeight = [Math]::Min($MaxWindowHeight, [int]($finalHeight + [Math]::Max(400, $finalHeight * 0.6)))
+      [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+      Start-Sleep -Milliseconds 800
+      Log "still scrolls; window now ${WindowWidth}x${finalHeight}"
+    }
+    # Shrink back towards the content so the capture has little blank space:
+    # take the extent of the last paragraph once everything is visible.
+    try {
+      $wwin.VerticalPercentScrolled = 0
+      $el = 0; $et = 0; $ew = 0; $eh = 0
+      $last = $wdoc.Paragraphs.Last.Range
+      $wwin.GetPoint([ref]$el, [ref]$et, [ref]$ew, [ref]$eh, $last)
+      $wrect = New-Object EpWin32+RECT
+      [void][EpWin32]::GetWindowRect($hwnd, [ref]$wrect)
+      $bottomInWindow = ($et + $eh) - $wrect.Top
+      Log "last paragraph ends ${bottomInWindow}px into the window (window ${finalHeight}px)"
+      if ($bottomInWindow -gt 200 -and $bottomInWindow + 40 -lt $finalHeight) {
+        $finalHeight = [int]($bottomInWindow + 40)
+        [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true)
+        Start-Sleep -Milliseconds 700
+        if (& $scrolls) { $finalHeight = [Math]::Min($MaxWindowHeight, $finalHeight + 120); [void][EpWin32]::MoveWindow($hwnd, 0, 0, $WindowWidth, $finalHeight, $true); Start-Sleep -Milliseconds 700 }
+      }
+      $contentHeight = [Math]::Max(0, $finalHeight - $chrome)
+    } catch { Log "Could not trim ($($_.Exception.Message))" }
+    $wwin.VerticalPercentScrolled = 0
+    Log "window ${WindowWidth}x${finalHeight} after $rounds growth round(s)"
   } catch {
     Log "Could not measure the message height ($($_.Exception.Message)); capturing the window as is"
   }
