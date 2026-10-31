@@ -65,16 +65,27 @@ export function powershellExe(): string {
   return path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-export async function runPowerShell(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number | null }> {
+// A hung render usually means Outlook is sitting behind a modal dialog; the
+// next attempt only stands a chance if that Outlook is gone.
+export function killOutlook(): void {
+  try {
+    spawn('taskkill.exe', ['/F', '/IM', 'OUTLOOK.EXE'], { windowsHide: true, stdio: 'ignore' });
+  } catch {
+    // best effort
+  }
+}
+
+export async function runPowerShell(args: string[], timeoutMs: number, script = SCRIPT_PATH): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT_PATH, ...args], {
+    const child = spawn(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], {
       windowsHide: true
     });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error(`render-outlook.ps1 did not finish within ${Math.round(timeoutMs / 1000)}s`));
+      if (process.env.OUTLOOK_KILL_ON_TIMEOUT !== '0') killOutlook();
+      reject(new Error(`render-outlook.ps1 did not finish within ${Math.round(timeoutMs / 1000)}s (Outlook was closed so the next attempt starts clean)`));
     }, timeoutMs);
     child.stdout.on('data', d => { stdout += d.toString(); });
     child.stderr.on('data', d => { stderr += d.toString(); });

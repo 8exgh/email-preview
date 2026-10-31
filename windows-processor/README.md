@@ -37,9 +37,13 @@ or `record-preview-render-failed`.
 - For hosted images to show in the `send` mode, add the account's own
   address to Outlook's Safe Senders, or turn off "Don't download pictures
   automatically" in Trust Center. Zipped images are embedded and always show.
-- If Outlook pops its "a program is trying to send e-mail on your behalf"
-  guard, Defender is not being recognised as up to date; `OUTLOOK_MODE=compose`
-  avoids sending entirely.
+- Outlook's Object Model Guard ("A program is trying to access email address
+  information… Allow / Deny") blocks COM calls behind a modal dialog, which
+  the worker only sees as a timeout. The deploy runs
+  `scripts/trust-programmatic-access.ps1`, which sets the per-user Outlook
+  security policy keys to approve programmatic access automatically; run it
+  by hand once if you set the VM up manually. On a timeout the worker kills
+  OUTLOOK.EXE so the next attempt starts without the dialog.
 
 ## Running by hand
 
