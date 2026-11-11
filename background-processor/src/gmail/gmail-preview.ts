@@ -109,32 +109,47 @@ function looksLikeSignIn(page: Page): boolean {
   return /accounts\.google\.com|ServiceLogin|signin/i.test(url);
 }
 
-async function openMessage(page: Page, token: string, searchTimeoutMs: number): Promise<void> {
+// Finds the delivered message with a Gmail search and opens it. Exported for
+// the test that drives it against a stand-in results page.
+export async function openMessage(page: Page, token: string, searchTimeoutMs: number): Promise<void> {
+  const url = `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(token)}`;
+  const sessionExpired = () =>
+    new GmailSessionError('Gmail asked to sign in: the server profile/session has expired; run the gmail-login workflow again');
   const deadline = Date.now() + searchTimeoutMs;
   let attempt = 0;
+  let found = false;
   while (Date.now() < deadline) {
     attempt++;
-    await page.goto(`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(token)}`, { waitUntil: 'domcontentloaded' });
-    if (looksLikeSignIn(page)) {
-      throw new GmailSessionError('Gmail asked to sign in: the server profile/session has expired; run the gmail-login workflow again');
-    }
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    // From the second pass on the page is already at this URL, so the goto is
+    // a same-document navigation and Gmail keeps the results it has (it only
+    // drops an overlay opened by the previous pass). Reload to search again.
+    if (attempt > 1) await page.reload({ waitUntil: 'domcontentloaded' });
+    if (looksLikeSignIn(page)) throw sessionExpired();
     // Conversation rows carry the subject; the token is in the subject
     const row = page.locator(`tr.zA:has-text("${token}")`).first();
     try {
       await row.waitFor({ state: 'visible', timeout: 8_000 });
-      await row.click();
+      found = true;
+      // Click the subject itself, never the middle of the row: a message
+      // with two or more images gets a second line of attachment chips, the
+      // row's centre lands on a chip, and the click opens Gmail's image
+      // viewer (#...?projector=1) instead of the message. The row also holds
+      // a hidden copy of the subject, hence the visibility filter.
+      await row.getByText(token).filter({ visible: true }).first().click({ timeout: 5_000 });
       // The opened message body
       await page.locator('div.a3s').first().waitFor({ state: 'visible', timeout: 15_000 });
       return;
     } catch {
-      if (looksLikeSignIn(page)) {
-        throw new GmailSessionError('Gmail asked to sign in: the server profile/session has expired; run the gmail-login workflow again');
-      }
-      // not delivered/indexed yet; wait and search again
+      if (looksLikeSignIn(page)) throw sessionExpired();
+      // not delivered/indexed yet, or it did not open; wait and search again
       await page.waitForTimeout(Math.min(5_000, Math.max(0, deadline - Date.now())));
     }
   }
-  throw new Error(`The test email (${token}) did not appear in Gmail within ${Math.round(searchTimeoutMs / 1000)}s`);
+  const seconds = Math.round(searchTimeoutMs / 1000);
+  throw new Error(found
+    ? `The test email (${token}) arrived, but Gmail did not open it within ${seconds}s (the result row or message selectors may have changed)`
+    : `The test email (${token}) did not appear in Gmail within ${seconds}s`);
 }
 
 export async function renderGmailPreview(

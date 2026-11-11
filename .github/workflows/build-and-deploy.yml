@@ -55,7 +55,7 @@ jobs:
         working-directory: background-processor
         run: |
           npx playwright install --with-deps chromium webkit
-          RENDER_TESTS=1 npx vitest run tests/render-email.test.ts
+          RENDER_TESTS=1 npx vitest run tests/render-email.test.ts tests/gmail-open-message.test.ts
       - name: Secrets never committed
         run: |
           if grep -rIE "(AKIA[0-9A-Z]{16}|-----BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|ep_[0-9a-f]{40})" --exclude-dir=node_modules --exclude-dir=.git . ; then
